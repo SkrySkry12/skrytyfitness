@@ -182,7 +182,7 @@ app.get("/api/auth/verify", h(async (req, res) => {
 // ---------- admin ----------
 app.get("/api/admin/users", adminOnly, h(async (_req, res) => {
   const { rows } = await pool.query(`
-    SELECT u.id, u.username, u.email, u.email_verified, u.role, u.created_at,
+    SELECT u.id, u.username, u.email, u.email_verified, u.pending_email, u.role, u.created_at,
       COUNT(e.id) FILTER (WHERE e.kind='workout')::int AS workouts,
       COUNT(e.id)::int AS entries,
       MAX(e.entry_date) AS last_entry
@@ -200,6 +200,24 @@ app.patch("/api/admin/users/:id", adminOnly, validId, h(async (req, res) => {
     [parsed.data.role ?? null, parsed.data.email_verified ?? null, req.entryId]);
   if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono użytkownika." });
   res.json(r.rows[0]);
+}));
+
+app.post("/api/admin/users/:id/resend-verification", adminOnly, validId, h(async (req, res) => {
+  const r = await pool.query("SELECT username, email, pending_email FROM users WHERE id=$1", [req.entryId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono użytkownika." });
+  const u = r.rows[0];
+  const to = u.pending_email || u.email;
+  if (!to) return res.status(400).json({ error: "Użytkownik nie ma adresu e-mail." });
+  if (!smtpConfigured()) return res.json({ ok: true, noSmtp: true });
+  const token = crypto.randomBytes(32).toString("hex"); // /api/auth/verify expects 64 hex chars
+  await pool.query("UPDATE users SET verification_token=$1 WHERE id=$2", [token, req.entryId]);
+  try {
+    await sendVerificationEmail({ to, username: u.username, link: `${publicUrl(req)}/api/auth/verify?token=${token}` });
+  } catch (error) {
+    console.error(`[SMTP] admin: nie wysłano linku (user ${req.entryId}): ${error.message}`);
+    return res.status(502).json({ error: "Nie udało się wysłać maila weryfikacyjnego." });
+  }
+  res.json({ ok: true });
 }));
 
 app.delete("/api/admin/users/:id", adminOnly, validId, h(async (req, res) => {

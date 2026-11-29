@@ -800,3 +800,4 @@ body.has-rest-timer .toast-stack { bottom: calc(146px + var(--safe-bottom)); }
 .meal-result li { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); }
 .meal-result li small { color: var(--text-3); white-space: nowrap; }
 .meal-macros { display: flex; flex-wrap: wrap; gap: 12px; font-size: var(--fs-sm); color: var(--text-2); }
+.admin-actions .icon-btn { display: inline-flex; margin-right: 4px; vertical-align: middle; }
