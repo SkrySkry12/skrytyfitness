@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Bell, Check, Globe, KeyRound, LogOut, Palette, Target, User } from "lucide-react";
+import { Bell, Check, Globe, KeyRound, LogOut, Mail, Palette, Target, User } from "lucide-react";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { Spinner } from "../components/Spinner.jsx";
@@ -13,7 +13,22 @@ function SaveButton({ busy, onClick, children }) {
 }
 
 export function Settings() {
-  const { user, settings, saveSettings, logout, entries, reportError } = useApp();
+  const { user, refreshUser, settings, saveSettings, logout, entries, reportError } = useApp();
+  const [email, setEmail] = useState(user.email || "");
+  useEffect(() => { setEmail(user.email || ""); }, [user.email]);
+  const emailStatus = user.pending_email ? `czeka na potwierdzenie: ${user.pending_email}`
+    : user.email ? (user.email_verified ? "potwierdzony" : "niepotwierdzony") : "nie dodano jeszcze e-maila";
+  const saveEmail = async () => {
+    const value = email.trim();
+    if (!/^\S+@\S+\.\S+$/.test(value)) { toast("Podaj prawidłowy adres e-mail.", { type: "error" }); return; }
+    setBusy("email");
+    try {
+      const r = await api("/api/change-email", { method: "POST", body: JSON.stringify({ email: value }) });
+      toast(r.verified ? (r.message || "E-mail zapisany.") : `Wysłaliśmy link potwierdzający na ${value}`, { type: "success" });
+      await refreshUser?.();
+    } catch (err) { toast(err.message, { type: "error" }); }
+    finally { setBusy(""); }
+  };
   const toast = useToast();
   const [draft, setDraft] = useState(settings);
   const [busy, setBusy] = useState("");
@@ -72,6 +87,11 @@ export function Settings() {
 
       <section className="card">
         <div className="card-title"><span className="icon-chip"><User size={18} /></span><div><h3>Twoje konto</h3><small className="muted">Zalogowano jako {user.username}</small></div></div>
+        <label className="field"><span><Mail size={14} /> E-mail</span>
+          <input type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="twoj@email.pl" />
+        </label>
+        <small className={"muted" + (user.email_verified && !user.pending_email ? " email-ok" : "")}>Status: {emailStatus}</small>
+        <SaveButton busy={busy === "email"} onClick={saveEmail}>Zapisz e-mail</SaveButton>
         <button type="button" className="secondary full" onClick={logout}><LogOut size={16} /> Wyloguj się</button>
       </section>
 

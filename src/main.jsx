@@ -149,6 +149,8 @@ function Login({ onLoggedIn }) {
   );
 }
 
+const userFromMe = me => ({ username: me.username, role: me.role || "user", email: me.email || null, email_verified: !!me.email_verified, pending_email: me.pending_email || null });
+
 function App() {
   const toast = useToast();
   const [booting, setBooting] = useState(true);
@@ -173,6 +175,11 @@ function App() {
 
   const refreshStats = useCallback(() => { api("/api/stats").then(setServerStats).catch(() => {}); }, []);
 
+  const refreshUser = useCallback(async () => {
+    const me = await api("/api/me");
+    if (me.authenticated) setUser(userFromMe(me));
+  }, []);
+
   const loadAll = useCallback(async () => {
     const me = await api("/api/me");
     if (!me.authenticated) { setUser(null); return; }
@@ -189,7 +196,7 @@ function App() {
     setEntries(sortEntries([...queuedAsEntries(), ...byId.values()]));
     setRawSettings(saved.settings || {});
     setServerStats(st);
-    setUser({ username: me.username, role: me.role || "user" });
+    setUser(userFromMe(me));
   }, []);
 
   useEffect(() => {
@@ -294,7 +301,7 @@ function App() {
     toast("Wylogowano", { type: "info" });
   }, [toast]);
 
-  const ctx = { user, settings, saveSettings, entries, stats, today, tz, createEntry, updateEntry, deleteEntry, navigate, reportError, logout };
+  const ctx = { user, refreshUser, settings, saveSettings, entries, stats, today, tz, createEntry, updateEntry, deleteEntry, navigate, reportError, logout };
 
   if (booting) return <div className="boot"><div className="brand-mark"><Activity size={28} /></div><b>SKR<span className="accent-text">FITNESS</span></b><Spinner size={22} /></div>;
   if (!user) return <Login onLoggedIn={() => loadAll().catch(reportError)} />;

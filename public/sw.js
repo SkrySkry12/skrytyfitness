@@ -1,4 +1,4 @@
-const CACHE = 'skr-fitness-v11';
+const CACHE = 'skr-fitness-v12';
 const CORE = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', event => {

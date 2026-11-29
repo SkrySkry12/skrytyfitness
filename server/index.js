@@ -102,9 +102,10 @@ async function getSettings(userId) {
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/me", h(async (req, res) => {
   if (!req.session.userId) return res.json({ authenticated: false, username: null, registration: true });
-  const r = await pool.query("SELECT username, role FROM users WHERE id=$1", [req.session.userId]);
+  const r = await pool.query("SELECT username, role, email, email_verified, pending_email FROM users WHERE id=$1", [req.session.userId]);
   if (!r.rowCount) return res.json({ authenticated: false, username: null, registration: true });
-  res.json({ authenticated: true, username: r.rows[0].username, role: r.rows[0].role || "user" });
+  const u = r.rows[0];
+  res.json({ authenticated: true, username: u.username, role: u.role || "user", email: u.email || null, email_verified: !!u.email_verified, pending_email: u.pending_email || null });
 }));
 
 const registerLimiter = rateLimit({
@@ -163,8 +164,17 @@ app.post("/api/auth/register", registerLimiter, h(async (req, res) => {
 app.get("/api/auth/verify", h(async (req, res) => {
   const token = String(req.query.token || "");
   const wantsJson = req.query.format === "json" || (req.get("accept") || "").includes("application/json");
-  const ok = /^[a-f0-9]{64}$/.test(token) && (await pool.query(
-    "UPDATE users SET email_verified=TRUE, verification_token=NULL WHERE verification_token=$1 RETURNING id", [token])).rowCount > 0;
+  let ok = false;
+  if (/^[a-f0-9]{64}$/.test(token)) {
+    try {
+      // Registration confirms the current e-mail; an e-mail change moves pending_email into email.
+      ok = (await pool.query(
+        "UPDATE users SET email=COALESCE(pending_email, email), pending_email=NULL, email_verified=TRUE, verification_token=NULL WHERE verification_token=$1 RETURNING id", [token])).rowCount > 0;
+    } catch (error) {
+      if (error.code !== "23505") throw error; // address taken by someone else in the meantime
+      await pool.query("UPDATE users SET pending_email=NULL, verification_token=NULL WHERE verification_token=$1", [token]);
+    }
+  }
   if (wantsJson) return res.status(ok ? 200 : 400).json(ok ? { ok: true } : { error: "Link jest nieprawidłowy lub został już użyty." });
   res.redirect(ok ? "/?verified=1" : "/?verified=0");
 }));
@@ -202,7 +212,7 @@ app.delete("/api/admin/users/:id", adminOnly, validId, h(async (req, res) => {
 // ---------- user workout plans ----------
 const planSchema = z.object({
   name: z.string().trim().min(1).max(20),
-  short: z.string().trim().min(1).max(4),
+  short: z.string().trim().regex(/^[\p{L}\p{N}]{1,3}$/u),
   items: z.array(z.object({
     exId: z.string().max(60).optional().nullable(),
     name: z.string().trim().min(1).max(120),
@@ -257,6 +267,42 @@ app.post("/api/logout", h(async (req, res) => {
   await new Promise(resolve => req.session.destroy(() => resolve()));
   res.clearCookie("connect.sid", { path: "/" });
   res.json({ ok: true });
+}));
+
+app.post("/api/change-email", auth, h(async (req, res) => {
+  const parsed = z.object({ email: z.string().trim().toLowerCase().email().max(200) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Podaj prawidłowy adres e-mail." });
+  const { email } = parsed.data;
+  const uid = req.session.userId;
+  const taken = await pool.query("SELECT 1 FROM users WHERE id<>$1 AND (LOWER(email)=$2 OR LOWER(pending_email)=$2)", [uid, email]);
+  if (taken.rowCount) return res.status(409).json({ error: "Ten e-mail jest już zarejestrowany." });
+  const cur = await pool.query("SELECT username, LOWER(email) AS email, email_verified FROM users WHERE id=$1", [uid]);
+  if (!cur.rowCount) return res.status(401).json({ error: "Zaloguj się ponownie." });
+  const me = cur.rows[0];
+  if (me.email === email && me.email_verified) {
+    await pool.query("UPDATE users SET pending_email=NULL WHERE id=$1", [uid]);
+    return res.json({ ok: true, verified: true, email, message: "To już Twój potwierdzony e-mail." });
+  }
+  if (!smtpConfigured()) {
+    try {
+      await pool.query("UPDATE users SET email=$1, email_verified=TRUE, pending_email=NULL, verification_token=NULL WHERE id=$2", [email, uid]);
+    } catch (error) {
+      if (error.code === "23505") return res.status(409).json({ error: "Ten e-mail jest już zarejestrowany." });
+      throw error;
+    }
+    return res.json({ ok: true, verified: true, email, message: "E-mail zapisany." });
+  }
+  // With SMTP: keep the current e-mail/verification state until the new address is confirmed.
+  const token = crypto.randomBytes(32).toString("hex");
+  await pool.query("UPDATE users SET pending_email=$1, verification_token=$2 WHERE id=$3", [email, token, uid]);
+  try {
+    await sendVerificationEmail({ to: email, username: me.username, link: `${publicUrl(req)}/api/auth/verify?token=${token}` });
+  } catch (error) {
+    console.error(`[SMTP] nie wysłano maila zmiany e-mail (user ${uid}): ${error.message}`);
+    await pool.query("UPDATE users SET pending_email=NULL WHERE id=$1", [uid]);
+    return res.status(502).json({ error: "Nie udało się wysłać maila potwierdzającego. Spróbuj ponownie później." });
+  }
+  res.json({ ok: true, verified: false, pending_email: email, message: `Wysłaliśmy link potwierdzający na ${email}.` });
 }));
 
 app.post("/api/change-password", auth, h(async (req, res) => {

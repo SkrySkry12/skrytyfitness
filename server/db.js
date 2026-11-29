@@ -63,6 +63,8 @@ export async function initDb() {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_token VARCHAR(128);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'user';
+    -- 2.5.1: e-mail change awaiting confirmation
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_email TEXT;
     CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_idx ON users (LOWER(email)) WHERE email IS NOT NULL;
     -- 2.5.0: user-defined workout plans
     CREATE TABLE IF NOT EXISTS user_plans (
