@@ -81,7 +81,7 @@ export function WeightChart({ entries, target, today }) {
         <span><i className="lg-line" /> Waga</span>
         {points.length > 2 && <span><i className="lg-ma" /> Średnia 7 dni</span>}
         {t && <span><i className="lg-target" /> Cel</span>}
-        {points.length > 1 && <span className={delta <= 0 ? "delta good" : "delta"}>{delta <= 0 ? "▼" : "▲"} {fmtKg(Math.abs(delta))} kg w okresie</span>}
+        {points.length > 1 && <span className={delta <= 0 ? "delta good" : "delta"}>{delta < 0 ? "▼" : delta > 0 ? "▲" : "="} {fmtKg(Math.abs(delta))} kg w okresie</span>}
       </div>
     </div>
   );

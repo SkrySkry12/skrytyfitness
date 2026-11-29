@@ -8,6 +8,7 @@ import { searchLocalFoods } from "../lib/foods-pl.js";
 import { WaterCard } from "../components/WaterCard.jsx";
 import { foodTotals } from "./Dashboard.jsx";
 import { api } from "../lib/api.js";
+import { MealIdea } from "../components/MealIdea.jsx";
 import { dayKey, minutesNowIn, relativeDayLabel, shiftDate, timeToMinutes } from "../lib/dates.js";
 import { num, pl, round1 } from "../lib/format.js";
 import { MEAL_CHOICES, defaultMealLabel } from "../lib/settings.js";
@@ -462,6 +463,8 @@ export function Food() {
           <button className="primary full" type="submit" disabled={saving}>{saving ? <Spinner /> : "＋"} Dodaj do: {meal}</button>
         </form>
       </section>
+
+      <MealIdea day={day} meal={meal} />
 
       <section className="card">
         <div className="card-head"><div><p className="eyebrow">TWOJE WPISY</p><h3>Posiłki · {relativeDayLabel(day, today)}</h3></div><span className="pill">{pl(dayFood.length, "produkt", "produkty", "produktów")}</span></div>

@@ -76,12 +76,15 @@ async function callOnce(p, model, body, timeout) {
 }
 
 /** Sends a chat completion and returns the assistant text. Throws AiError with a Polish message. */
-export async function chat(body, { timeout = AI_TIMEOUT, retries = 1 } = {}) {
+// Cheap/fast model for simple tasks (e.g. meal ideas). A rejected model falls back to the provider default.
+export const CHEAP_MODEL = (process.env.ABACUS_CHEAP_MODEL || "").trim() || "gpt-4o-mini";
+
+export async function chat(body, { timeout = AI_TIMEOUT, retries = 1, model: modelOverride } = {}) {
   const list = providers();
   if (!list.length) throw new AiError("AI nie jest skonfigurowane: w Coolify brakuje zmiennej ABACUS_API_KEY (klucz API z Abacus.AI). Wyszukiwarka, skaner i ręczne wpisywanie działają bez AI.", 503, "missing_key");
   let lastError = null;
   for (const p of list) {
-    let model = p.model, payload = body;
+    let model = (p.name === "Abacus.AI" && modelOverride) || p.model, payload = body;
     for (let attempt = 0; attempt <= retries + 1; attempt++) {
       const result = await callOnce(p, model, payload, timeout);
       if (result.ok) return result.content;

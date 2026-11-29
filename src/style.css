@@ -758,3 +758,45 @@ body.has-rest-timer .toast-stack { bottom: calc(146px + var(--safe-bottom)); }
 .alt-btn:active { transform: scale(.97); }
 .swapped-tag { align-self: flex-start; margin-top: 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--accent); background: var(--accent-glow); border-radius: 99px; padding: 2px 8px; }
 .row.gap.wrap-end { flex-wrap: wrap; justify-content: flex-end; }
+
+/* ---------- 2.5: rejestracja, admin, własne plany, lodówka ---------- */
+.success-box { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(34,197,94,.12); color: #86efac; border: 1px solid rgba(34,197,94,.3); font-size: var(--fs-sm); }
+.register-btn { margin-top: 10px; width: 100%; }
+.link-btn.center { display: block; margin: 10px auto 0; }
+.admin-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.admin-table th, .admin-table td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.admin-table th { color: var(--text-3); font-weight: 600; font-size: var(--fs-xs); }
+.admin-table select { min-height: 34px; padding: 4px 6px; }
+.plans-segmented { flex-wrap: wrap; }
+.plans-segmented button { min-width: 52px; }
+.plans-segmented button.add-plan { flex: 0 0 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; color: var(--accent); }
+.plans-segmented button.user-plan:not(.active) { color: var(--text); }
+.plan-name-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.plan-builder { display: flex; flex-direction: column; gap: 12px; }
+.search-field { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 0 12px; }
+.search-field input { flex: 1; border: 0; background: none; min-height: 42px; padding: 0; }
+.plan-builder-list, .fridge-list { max-height: 45vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+.plan-group, .fridge-group { display: flex; flex-direction: column; gap: 6px; }
+.plan-ex { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: var(--surface-2); border: 1px solid transparent; }
+.plan-ex.on { border-color: var(--accent); }
+.plan-ex-check { flex: 1; display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; font-size: var(--fs-sm); }
+.plan-scheme { width: 90px; min-height: 34px; padding: 4px 8px; }
+.plan-builder-actions { position: sticky; bottom: 0; display: flex; gap: 8px; padding-top: 8px; background: var(--surface); }
+.plan-builder-actions > * { flex: 1; }
+.meal-idea { display: flex; flex-direction: column; gap: 12px; }
+.kcal-range { display: flex; align-items: center; gap: 10px; }
+.kcal-range input[type=range] { flex: 1; accent-color: var(--accent); }
+.kcal-range input[type=number] { width: 86px; }
+.fridge-bar { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-sm); }
+.fridge-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.fridge-item { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 10px; background: var(--surface-2); border: 1px solid transparent; cursor: pointer; font-size: var(--fs-sm); }
+.fridge-item.on { border-color: var(--accent); background: var(--surface-3); }
+.fridge-item span { display: flex; flex-direction: column; line-height: 1.2; }
+.fridge-item small { color: var(--text-3); font-size: var(--fs-xs); }
+.meal-result { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); }
+.meal-result h4 { margin: 0; }
+.meal-result ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.meal-result li { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); }
+.meal-result li small { color: var(--text-3); white-space: nowrap; }
+.meal-macros { display: flex; flex-wrap: wrap; gap: 12px; font-size: var(--fs-sm); color: var(--text-2); }
