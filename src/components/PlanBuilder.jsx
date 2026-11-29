@@ -5,10 +5,12 @@ import { Spinner } from "./Spinner.jsx";
 
 const defaultScheme = ex => (ex.timed ? "3 × 30 s" : "3 × 10");
 const shortFrom = name => (name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 3) || "MÓJ").toUpperCase();
+const cleanShort = v => v.replace(/[^\p{L}\p{N}]/gu, "").toUpperCase().slice(0, 3);
 
 /** Custom workout plan builder: name + exercises from the library (grouped by muscle) + own exercises. */
 export function PlanBuilder({ onSave, onCancel }) {
   const [name, setName] = useState("");
+  const [short, setShort] = useState(""); // ręczna literka; "" = auto z nazwy
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState({}); // exId -> scheme
   const [own, setOwn] = useState([]); // [{ name, scheme }]
@@ -45,8 +47,9 @@ export function PlanBuilder({ onSave, onCancel }) {
       ...Object.entries(picked).map(([exId, scheme]) => ({ exId, name: EXERCISES[exId].name, muscle: EXERCISES[exId].muscle, scheme: scheme.trim() || "3 × 10" })),
       ...own.map(o => ({ name: o.name, muscle: "Inne", scheme: o.scheme }))
     ];
+    const resolvedShort = (short.trim() ? cleanShort(short) : shortFrom(n)) || "MÓJ";
     setSaving(true);
-    try { await onSave({ name: n, short: shortFrom(n), items }); }
+    try { await onSave({ name: n, short: resolvedShort, items }); }
     finally { setSaving(false); }
   };
 
@@ -55,7 +58,11 @@ export function PlanBuilder({ onSave, onCancel }) {
       <label className="field"><span>Nazwa planu <small>(max 20 znaków)</small></span>
         <input value={name} maxLength={20} onChange={e => setName(e.target.value)} placeholder="np. Góra ciała" />
       </label>
-      {name.trim() && <small className="muted">Skrót na przycisku: <b>{shortFrom(name.trim())}</b></small>}
+      <label className="field">
+        <span>Skrót na przycisku <small>(1–3 znaki, opcjonalne)</small></span>
+        <input value={short} maxLength={3} onChange={e => setShort(e.target.value)} placeholder={name.trim() ? shortFrom(name.trim()) : "np. GC"} style={{ width: "5rem" }} />
+      </label>
+      {name.trim() && <small className="muted">Na przycisku pojawi się: <b>{short.trim() ? cleanShort(short) || shortFrom(name.trim()) : shortFrom(name.trim())}</b></small>}
 
       <label className="field search-field"><span><Search size={14} /> Szukaj ćwiczenia</span>
         <input value={query} onChange={e => setQuery(e.target.value)} placeholder="np. przysiad, biceps, plecy…" />
