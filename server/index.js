@@ -10,7 +10,8 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { pool, initDb } from "./db.js";
-import { AiError, aiConfigured, aiModelName, aiProviderName, aiSelfTest, chat, chatJson } from "./ai.js";
+import { AiError, CHEAP_MODEL, aiConfigured, aiModelName, aiProviderName, aiSelfTest, chat, chatJson } from "./ai.js";
+import { sendVerificationEmail, smtpConfigured } from "./mail.js";
 import { OffError, lookupBarcode, offSelfTest, searchProducts } from "./food.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,6 +65,13 @@ app.use(session({
 }));
 
 const auth = (req, res, next) => req.session.userId ? next() : res.status(401).json({ error: "Zaloguj się ponownie." });
+// Role is read from the DB on every admin request (a role change takes effect immediately).
+const adminOnly = h(async (req, res, next) => {
+  if (!req.session.userId) return res.status(401).json({ error: "Zaloguj się ponownie." });
+  const r = await pool.query("SELECT role FROM users WHERE id=$1", [req.session.userId]);
+  if (r.rows[0]?.role !== "admin") return res.status(403).json({ error: "Brak uprawnień administratora." });
+  next();
+});
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -92,14 +100,145 @@ async function getSettings(userId) {
 }
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
-app.get("/api/me", (req, res) => res.json({ authenticated: Boolean(req.session.userId), username: req.session.username || null }));
+app.get("/api/me", h(async (req, res) => {
+  if (!req.session.userId) return res.json({ authenticated: false, username: null, registration: true });
+  const r = await pool.query("SELECT username, role FROM users WHERE id=$1", [req.session.userId]);
+  if (!r.rowCount) return res.json({ authenticated: false, username: null, registration: true });
+  res.json({ authenticated: true, username: r.rows[0].username, role: r.rows[0].role || "user" });
+}));
+
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false,
+  message: { error: "Zbyt wiele prób rejestracji. Spróbuj ponownie za godzinę." }
+});
+
+const startSession = async (req, user) => {
+  await new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
+  req.session.userId = user.id;
+  req.session.username = user.username;
+  await new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
+};
+
+const publicUrl = req => (process.env.PUBLIC_URL || "").trim().replace(/\/$/, "") || `${req.protocol}://${req.get("host")}`;
+
+app.post("/api/auth/register", registerLimiter, h(async (req, res) => {
+  const parsed = z.object({
+    username: z.string().trim().regex(/^[a-zA-Z0-9_.-]{3,30}$/),
+    email: z.string().trim().toLowerCase().email().max(200),
+    password: z.string().min(8).max(200)
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    const msg = field === "username" ? "Login: 3–30 znaków (litery, cyfry, _ . -)."
+      : field === "email" ? "Podaj prawidłowy adres e-mail." : "Hasło musi mieć co najmniej 8 znaków.";
+    return res.status(400).json({ error: msg });
+  }
+  const { username: login, email, password } = parsed.data;
+  const taken = await pool.query("SELECT username, LOWER(email) AS email FROM users WHERE LOWER(username)=LOWER($1) OR LOWER(email)=$2", [login, email]);
+  if (taken.rowCount) {
+    return res.status(409).json({ error: taken.rows.some(r => r.email === email) ? "Ten e-mail jest już zarejestrowany." : "Ten login jest już zajęty." });
+  }
+  const withMail = smtpConfigured();
+  const token = crypto.randomBytes(32).toString("hex");
+  const { rows } = await pool.query(
+    "INSERT INTO users(username,password_hash,email,email_verified,verification_token,role) VALUES($1,$2,$3,$4,$5,'user') RETURNING id, username",
+    [login, await bcrypt.hash(password, 12), email, !withMail, withMail ? token : null]
+  );
+  const link = `${publicUrl(req)}/api/auth/verify?token=${token}`;
+  if (!withMail) {
+    console.log(`[REJESTRACJA] ${login}: brak SMTP — konto zweryfikowane od razu (link byłby: ${link})`);
+    await startSession(req, rows[0]);
+    return res.status(201).json({ ok: true, verified: true, loggedIn: true, message: "Konto utworzone — jesteś zalogowany." });
+  }
+  try {
+    await sendVerificationEmail({ to: email, username: login, link });
+  } catch (error) {
+    console.error(`[SMTP] nie wysłano maila do ${login}: ${error.message}`);
+    await pool.query("DELETE FROM users WHERE id=$1", [rows[0].id]);
+    return res.status(502).json({ error: "Nie udało się wysłać maila weryfikacyjnego. Spróbuj ponownie później." });
+  }
+  res.status(201).json({ ok: true, verified: false, message: "Konto utworzone. Sprawdź e-mail i kliknij link aktywacyjny." });
+}));
+
+app.get("/api/auth/verify", h(async (req, res) => {
+  const token = String(req.query.token || "");
+  const wantsJson = req.query.format === "json" || (req.get("accept") || "").includes("application/json");
+  const ok = /^[a-f0-9]{64}$/.test(token) && (await pool.query(
+    "UPDATE users SET email_verified=TRUE, verification_token=NULL WHERE verification_token=$1 RETURNING id", [token])).rowCount > 0;
+  if (wantsJson) return res.status(ok ? 200 : 400).json(ok ? { ok: true } : { error: "Link jest nieprawidłowy lub został już użyty." });
+  res.redirect(ok ? "/?verified=1" : "/?verified=0");
+}));
+
+// ---------- admin ----------
+app.get("/api/admin/users", adminOnly, h(async (_req, res) => {
+  const { rows } = await pool.query(`
+    SELECT u.id, u.username, u.email, u.email_verified, u.role, u.created_at,
+      COUNT(e.id) FILTER (WHERE e.kind='workout')::int AS workouts,
+      COUNT(e.id)::int AS entries,
+      MAX(e.entry_date) AS last_entry
+    FROM users u LEFT JOIN entries e ON e.user_id=u.id
+    GROUP BY u.id ORDER BY u.id`);
+  res.json(rows);
+}));
+
+app.patch("/api/admin/users/:id", adminOnly, validId, h(async (req, res) => {
+  const parsed = z.object({ role: z.enum(["user", "admin"]).optional(), email_verified: z.boolean().optional() }).safeParse(req.body);
+  if (!parsed.success || (parsed.data.role == null && parsed.data.email_verified == null)) return res.status(400).json({ error: "Nieprawidłowe dane (role: user/admin)." });
+  if (req.entryId === req.session.userId && parsed.data.role === "user") return res.status(400).json({ error: "Nie możesz odebrać sobie roli administratora." });
+  const r = await pool.query(
+    "UPDATE users SET role=COALESCE($1,role), email_verified=COALESCE($2,email_verified) WHERE id=$3 RETURNING id, username, email, email_verified, role",
+    [parsed.data.role ?? null, parsed.data.email_verified ?? null, req.entryId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono użytkownika." });
+  res.json(r.rows[0]);
+}));
+
+app.delete("/api/admin/users/:id", adminOnly, validId, h(async (req, res) => {
+  if (req.entryId === req.session.userId) return res.status(400).json({ error: "Nie możesz usunąć własnego konta." });
+  const r = await pool.query("DELETE FROM users WHERE id=$1", [req.entryId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono użytkownika." });
+  res.json({ ok: true });
+}));
+
+// ---------- user workout plans ----------
+const planSchema = z.object({
+  name: z.string().trim().min(1).max(20),
+  short: z.string().trim().min(1).max(4),
+  items: z.array(z.object({
+    exId: z.string().max(60).optional().nullable(),
+    name: z.string().trim().min(1).max(120),
+    muscle: z.string().max(40).optional().nullable(),
+    scheme: z.string().trim().min(1).max(30)
+  })).min(1).max(30)
+});
+
+app.get("/api/plans", auth, h(async (req, res) => {
+  const { rows } = await pool.query("SELECT id, data, created_at FROM user_plans WHERE user_id=$1 ORDER BY id", [req.session.userId]);
+  res.json(rows.map(r => ({ id: r.id, ...r.data, createdAt: r.created_at })));
+}));
+
+app.post("/api/plans", auth, h(async (req, res) => {
+  const parsed = planSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Podaj nazwę planu (max 20 znaków) i wybierz co najmniej jedno ćwiczenie." });
+  const count = await pool.query("SELECT COUNT(*)::int AS n FROM user_plans WHERE user_id=$1", [req.session.userId]);
+  if (count.rows[0].n >= 10) return res.status(400).json({ error: "Możesz mieć maksymalnie 10 własnych planów." });
+  const { rows } = await pool.query("INSERT INTO user_plans(user_id,data) VALUES($1,$2) RETURNING id, data, created_at", [req.session.userId, JSON.stringify(parsed.data)]);
+  res.status(201).json({ id: rows[0].id, ...rows[0].data, createdAt: rows[0].created_at });
+}));
+
+app.delete("/api/plans/:id", auth, validId, h(async (req, res) => {
+  const r = await pool.query("DELETE FROM user_plans WHERE id=$1 AND user_id=$2", [req.entryId, req.session.userId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono planu." });
+  res.json({ ok: true });
+}));
 
 app.post("/api/login", loginLimiter, h(async (req, res) => {
   const parsed = z.object({ username: z.string().trim().min(1).max(80), password: z.string().min(1).max(200) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Podaj login i hasło." });
-  const result = await pool.query("SELECT id, username, password_hash FROM users WHERE username=$1", [parsed.data.username]);
+  const result = await pool.query("SELECT id, username, password_hash, email, email_verified FROM users WHERE username=$1", [parsed.data.username]);
   const user = result.rows[0];
   if (!user || !(await bcrypt.compare(parsed.data.password, user.password_hash))) return res.status(401).json({ error: "Nieprawidłowy login lub hasło." });
+  // Accounts created by registration must confirm the e-mail first (legacy accounts have no e-mail).
+  if (user.email && !user.email_verified) return res.status(403).json({ error: "Najpierw potwierdź adres e-mail — kliknij link z wiadomości aktywacyjnej." });
   // New session id after login prevents session fixation.
   await new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
   req.session.userId = user.id;
@@ -389,6 +528,60 @@ app.post("/api/ai/food-estimate", auth, aiLimiter, h(async (req, res) => {
   }
 }));
 
+const MEAL_IDEA_PROMPT = `Jesteś praktycznym dietetykiem i kucharzem. Układasz realistyczne posiłki z produktów, które użytkownik ma w domu.
+Zasady: używaj TYLKO podanych składników (wolno dodać sól, pieprz, przyprawy i wodę). Podawaj dokładne ilości w gramach/ml, zaokrąglone do pełnych 5 g (bez ułamków poniżej 10 g) i realistyczne sztuki (np. "2 jajka (120 g)", nigdy "0,3 jajka").
+Trzymaj się celu kalorycznego z tolerancją ±10%. Makro musi być spójne z kaloriami (4/4/9 kcal na g). Odpowiadaj po polsku.
+Zwróć WYŁĄCZNIE obiekt JSON:
+{"meals": [{"name": "nazwa posiłku", "description": "1–2 zdania: jak przygotować", "ingredients": [{"name": "składnik", "amount": "np. 2 szt. (120 g)", "grams": liczba, "kcal": liczba}],
+ "kcal": liczba, "protein": liczba, "carbs": liczba, "fat": liczba}]}
+Zaproponuj 1 lub 2 posiłki (każdy osobno spełnia cel kaloryczny).`;
+
+const mealIdeaSchema = z.object({
+  meals: z.array(z.object({
+    name: z.string().min(1).max(120).catch("Posiłek"),
+    description: z.string().max(500).catch(""),
+    ingredients: z.array(z.object({
+      name: z.string().max(120).catch("składnik"),
+      amount: z.string().max(60).catch(""),
+      grams: z.coerce.number().finite().min(0).max(3000).catch(0),
+      kcal: z.coerce.number().finite().min(0).max(5000).catch(0)
+    })).max(20).catch([]),
+    kcal: z.coerce.number().finite().min(0).max(10000),
+    protein: z.coerce.number().finite().min(0).max(1000).catch(0),
+    carbs: z.coerce.number().finite().min(0).max(2000).catch(0),
+    fat: z.coerce.number().finite().min(0).max(1000).catch(0)
+  })).min(1).max(3)
+});
+
+app.post("/api/food/meal-idea", auth, aiLimiter, h(async (req, res) => {
+  const parsed = z.object({
+    kcal: z.coerce.number().int().min(100).max(3000),
+    ingredients: z.array(z.string().trim().min(1).max(80)).min(1).max(100)
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Wybierz co najmniej jeden produkt i podaj cel kcal (100–3000)." });
+  const { kcal, ingredients } = parsed.data;
+  try {
+    const raw = await chatJson({
+      temperature: 0.6,
+      messages: [
+        { role: "system", content: MEAL_IDEA_PROMPT },
+        { role: "user", content: `Składniki, które mam: ${ingredients.join(", ")}.\nCel kaloryczny: ${kcal} kcal.` }
+      ]
+    }, { model: CHEAP_MODEL, timeout: 40000 });
+    const out = mealIdeaSchema.safeParse(raw);
+    if (!out.success) return res.status(502).json({ error: "AI zwróciło nieprawidłową propozycję. Spróbuj ponownie." });
+    const r1 = v => Math.round(v * 10) / 10;
+    res.json({
+      meals: out.data.meals.map(m => ({ ...m, kcal: Math.round(m.kcal), protein: r1(m.protein), carbs: r1(m.carbs), fat: r1(m.fat),
+        grams: Math.round(m.ingredients.reduce((s, i) => s + (i.grams || 0), 0)) })),
+      model: CHEAP_MODEL
+    });
+  } catch (error) {
+    if (error instanceof AiError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+}));
+
 // Builds the 7-day coaching report from the database (the client cannot inject arbitrary prompt text).
 async function buildCoachReport(userId) {
   const settings = await getSettings(userId);
@@ -467,6 +660,8 @@ if (!adminPassword || adminPassword.length < 12 || adminPassword === "USTAW_TUTA
   const existing = await pool.query("SELECT id FROM users WHERE username=$1", [username]);
   if (!existing.rowCount) await pool.query("INSERT INTO users(username,password_hash) VALUES($1,$2)", [username, await bcrypt.hash(adminPassword, 12)]);
 }
+// The main account (ADMIN_USERNAME, default skryskry) is always an administrator.
+await pool.query("UPDATE users SET role='admin' WHERE username=$1 AND role <> 'admin'", [username]);
 
 const girlfriendPassword = process.env.KIELTYCZKA_PASSWORD;
 if (!girlfriendPassword || girlfriendPassword.length < 12) {

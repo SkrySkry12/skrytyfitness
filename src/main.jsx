@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Activity, BarChart3, Dumbbell, Home, LogIn, LogOut, Menu, Settings as SettingsIcon, TrendingDown, Trophy, Utensils } from "lucide-react";
+import { Activity, BarChart3, Dumbbell, Home, LogIn, LogOut, Menu, Settings as SettingsIcon, ShieldCheck, TrendingUp, Trophy, UserPlus, Utensils } from "lucide-react";
 import "./style.css";
 import { AppContext } from "./context.js";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
@@ -14,6 +14,7 @@ import { Progress } from "./pages/Progress.jsx";
 import { Journey } from "./pages/Journey.jsx";
 import { Reports } from "./pages/Reports.jsx";
 import { Settings } from "./pages/Settings.jsx";
+import { Admin } from "./pages/Admin.jsx";
 import { api, ApiError, OfflineError, enqueueEntry, flushQueue, onUnauthorized, readQueue, writeQueue } from "./lib/api.js";
 import { todayIn } from "./lib/dates.js";
 import { fmtKg } from "./lib/format.js";
@@ -25,10 +26,11 @@ const PAGES = {
   dashboard: { label: "Przegląd", icon: Home, Component: Dashboard },
   training: { label: "Trening", icon: Dumbbell, Component: Training },
   food: { label: "Dieta", icon: Utensils, Component: Food },
-  progress: { label: "Postępy", icon: TrendingDown, Component: Progress },
+  progress: { label: "Postępy", icon: TrendingUp, Component: Progress },
   journey: { label: "Drzewko", icon: Trophy, Component: Journey },
   reports: { label: "Raporty", icon: BarChart3, Component: Reports },
-  settings: { label: "Ustawienia", icon: SettingsIcon, Component: Settings }
+  settings: { label: "Ustawienia", icon: SettingsIcon, Component: Settings },
+  admin: { label: "Admin", icon: ShieldCheck, Component: Admin, adminOnly: true }
 };
 const MAIN_NAV = ["dashboard", "training", "food", "progress"];
 const MORE_NAV = ["journey", "reports", "settings"];
@@ -54,11 +56,57 @@ function applyTheme(theme) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLORS[theme] || THEME_COLORS.blue);
 }
 
+function Register({ onLoggedIn, onBack }) {
+  const [form, setForm] = useState({ username: "", email: "", password: "", confirm: "" });
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }));
+  const submit = async e => {
+    e.preventDefault();
+    setError("");
+    if (form.password !== form.confirm) { setError("Hasła nie są takie same."); return; }
+    if (form.password.length < 8) { setError("Hasło musi mieć co najmniej 8 znaków."); return; }
+    setBusy(true);
+    try {
+      const r = await api("/api/auth/register", { method: "POST", body: JSON.stringify({ username: form.username.trim(), email: form.email.trim(), password: form.password }) });
+      if (r.loggedIn) await onLoggedIn();
+      else setDone(r.message || "Sprawdź e-mail i kliknij link aktywacyjny.");
+    } catch (err) {
+      setError(err instanceof OfflineError ? "Brak połączenia z internetem." : err.message);
+    } finally { setBusy(false); }
+  };
+  if (done) return (
+    <>
+      <p className="success-box" role="status">📧 {done}</p>
+      <button type="button" className="ghost full" onClick={onBack}>Wróć do logowania</button>
+    </>
+  );
+  return (
+    <>
+      <form onSubmit={submit}>
+        <label className="field"><span>Login</span><input value={form.username} onChange={set("username")} autoComplete="username" autoCapitalize="none" minLength={3} maxLength={30} required /></label>
+        <label className="field"><span>E-mail</span><input type="email" value={form.email} onChange={set("email")} autoComplete="email" required /></label>
+        <label className="field"><span>Hasło <small>(min. 8 znaków)</small></span><input type="password" value={form.password} onChange={set("password")} autoComplete="new-password" minLength={8} required /></label>
+        <label className="field"><span>Potwierdź hasło</span><input type="password" value={form.confirm} onChange={set("confirm")} autoComplete="new-password" required /></label>
+        <button className="primary full" disabled={busy}>{busy ? <Spinner /> : <UserPlus size={17} />} Załóż konto</button>
+      </form>
+      {error && <p className="error-box" role="alert">{error}</p>}
+      <button type="button" className="link-btn center" onClick={onBack}>Masz już konto? Zaloguj się</button>
+    </>
+  );
+}
+
 function Login({ onLoggedIn }) {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState("login");
+  const [verified] = useState(() => new URLSearchParams(window.location.search).get("verified"));
+  useEffect(() => {
+    if (verified != null) window.history.replaceState(null, "", "/");
+  }, [verified]);
   const submit = async e => {
     e.preventDefault();
     setError(""); setBusy(true);
@@ -76,13 +124,25 @@ function Login({ onLoggedIn }) {
         <div className="brand-mark"><Activity size={28} /></div>
         <p className="eyebrow">TWOJA OSOBISTA TRANSFORMACJA</p>
         <h1>SkrySkry <span className="accent-text">Fitness</span></h1>
-        <p className="muted">Zaloguj się, aby przejść do swojego panelu.</p>
-        <form onSubmit={submit}>
-          <label className="field"><span>Login</span><input value={login} onChange={e => setLogin(e.target.value)} autoComplete="username" autoCapitalize="none" required /></label>
-          <label className="field"><span>Hasło</span><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></label>
-          <button className="primary full" disabled={busy}>{busy ? <Spinner /> : <LogIn size={17} />} Zaloguj się</button>
-        </form>
-        {error && <p className="error-box" role="alert">{error}</p>}
+        {mode === "register" ? (
+          <>
+            <p className="muted">Załóż konto — każdy użytkownik ma osobny dziennik treningów i diety.</p>
+            <Register onLoggedIn={onLoggedIn} onBack={() => setMode("login")} />
+          </>
+        ) : (
+          <>
+            <p className="muted">Zaloguj się, aby przejść do swojego panelu.</p>
+            {verified === "1" && <p className="success-box" role="status">✅ E-mail potwierdzony — możesz się zalogować.</p>}
+            {verified === "0" && <p className="error-box" role="alert">Link aktywacyjny jest nieprawidłowy lub został już użyty.</p>}
+            <form onSubmit={submit}>
+              <label className="field"><span>Login</span><input value={login} onChange={e => setLogin(e.target.value)} autoComplete="username" autoCapitalize="none" required /></label>
+              <label className="field"><span>Hasło</span><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></label>
+              <button className="primary full" disabled={busy}>{busy ? <Spinner /> : <LogIn size={17} />} Zaloguj się</button>
+            </form>
+            {error && <p className="error-box" role="alert">{error}</p>}
+            <button type="button" className="ghost full register-btn" onClick={() => { setError(""); setMode("register"); }}><UserPlus size={17} /> Zarejestruj się</button>
+          </>
+        )}
         <p className="tiny">SKR FITNESS · SLEEPER BUILD JOURNEY</p>
       </div>
     </main>
@@ -129,7 +189,7 @@ function App() {
     setEntries(sortEntries([...queuedAsEntries(), ...byId.values()]));
     setRawSettings(saved.settings || {});
     setServerStats(st);
-    setUser({ username: me.username });
+    setUser({ username: me.username, role: me.role || "user" });
   }, []);
 
   useEffect(() => {
@@ -247,9 +307,11 @@ function App() {
     );
   }
 
-  const { Component } = PAGES[page];
+  const isAdmin = user.role === "admin";
+  const { Component } = PAGES[page]?.adminOnly && !isAdmin ? PAGES.dashboard : PAGES[page];
   const topDate = new Date().toLocaleDateString("pl-PL", { weekday: "long", day: "numeric", month: "long", timeZone: tz });
-  const moreActive = MORE_NAV.includes(page);
+  const moreNav = isAdmin ? [...MORE_NAV, "admin"] : MORE_NAV;
+  const moreActive = moreNav.includes(page);
 
   return (
     <AppContext.Provider value={ctx}>
@@ -257,7 +319,7 @@ function App() {
         <header className="topbar">
           <div>
             <p className="topbar-date">{topDate}</p>
-            <h2>{PAGES[page].label}</h2>
+            <h2>{(PAGES[page]?.adminOnly && !isAdmin ? PAGES.dashboard : PAGES[page]).label}</h2>
           </div>
           {settings.targetWeight ? <span className="pill">CEL: {fmtKg(settings.targetWeight)} KG</span> : null}
         </header>
@@ -280,7 +342,7 @@ function App() {
         </nav>
         <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Więcej">
           <div className="more-list">
-            {MORE_NAV.map(id => {
+            {moreNav.map(id => {
               const { label, icon: Icon } = PAGES[id];
               return (
                 <button key={id} type="button" className={"more-item" + (page === id ? " active" : "")} onClick={() => navigate(id)}>

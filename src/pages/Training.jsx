@@ -6,6 +6,8 @@ import { BottomSheet } from "../components/BottomSheet.jsx";
 import { RestTimer } from "../components/RestTimer.jsx";
 import { Spinner } from "../components/Spinner.jsx";
 import { ExerciseDemo } from "../exercises-animations.jsx";
+import { PlanBuilder } from "../components/PlanBuilder.jsx";
+import { api } from "../lib/api.js";
 import { PLANS, EXERCISES, MUSCLES, CARDIO_EXERCISES, CARDIO_ICONS, exerciseLabel, exerciseKey, findExercise, alternativesFor, animationFor, parseScheme, isCardio, isTimed, cardioSummary } from "../lib/exercises.js";
 import { dayKey, formatLong, formatDayMonth, shiftMonth } from "../lib/dates.js";
 import { decimalInput, fmtKg, num, pl } from "../lib/format.js";
@@ -56,7 +58,7 @@ function compactSets(sets, timed = false) {
 /** Calendar badge: plan letter, "CARDIO" for cardio-only days, "A+🏃" when cardio was added to a plan. */
 function calendarBadge(e) {
   const hasCardio = (e.data?.exercises || []).some(isCardio);
-  const short = PLANS[e.data?.plan]?.short;
+  const short = PLANS[e.data?.plan]?.short || e.data?.planShort;
   if (!short) return hasCardio ? "CARDIO" : "✓";
   return hasCardio ? short + "+🏃" : short;
 }
@@ -78,6 +80,22 @@ export function Training() {
   const [expandedId, setExpandedId] = useState(null);
   const [cardio, setCardio] = useState([]); // cardio items for the selected day (independent of the plan)
   const [swaps, setSwaps] = useState({}); // { [plan]: { [planExId]: alternativeExId } } — "Alternatywa" button
+  const [userPlans, setUserPlans] = useState([]); // custom plans from /api/plans
+  const [builderOpen, setBuilderOpen] = useState(false);
+
+  useEffect(() => { api("/api/plans").then(setUserPlans).catch(() => {}); }, []);
+  // Built-in plans + user plans (key "U<id>"); user plan items: [exId | null, scheme, name, muscle].
+  const allPlans = useMemo(() => {
+    const out = { ...PLANS };
+    for (const up of userPlans) {
+      out["U" + up.id] = {
+        short: up.short, name: up.name, focus: "Twój własny plan", userPlanId: up.id,
+        items: up.items.map(i => [EXERCISES[i.exId] ? i.exId : null, i.scheme, i.name, i.muscle])
+      };
+    }
+    return out;
+  }, [userPlans]);
+  const currentPlan = allPlans[plan] || PLANS.A;
 
   const workouts = useMemo(() => entries.filter(e => e.kind === "workout"), [entries]);
   const workoutsByDate = useMemo(() => workouts.reduce((acc, e) => { (acc[dayKey(e)] ??= []).push(e); return acc; }, {}), [workouts]);
@@ -85,7 +103,8 @@ export function Training() {
 
   // Items = plan exercises + custom ones (from this session and from the entry being edited).
   const items = useMemo(() => {
-    const base = PLANS[plan].items.map(([planId, scheme]) => {
+    const base = currentPlan.items.map(([planId, scheme, ownName, ownMuscle]) => {
+      if (!planId) return { key: exerciseKey({ name: ownName }), name: ownName, short: ownName, muscle: ownMuscle || "Inne", scheme, custom: true };
       const exId = EXERCISES[swaps[plan]?.[planId]] ? swaps[plan][planId] : planId;
       const ex = EXERCISES[exId];
       return {
@@ -102,7 +121,7 @@ export function Training() {
     const all = [...base];
     for (const c of extras) if (!all.some(i => i.key === c.key)) all.push(c);
     return all;
-  }, [plan, editingEntry, customExercises, swaps]);
+  }, [plan, currentPlan, editingEntry, customExercises, swaps]);
 
   // Last done sets per exercise key, from workouts before the selected day (or other entries that day).
   const previous = useMemo(() => {
@@ -152,7 +171,7 @@ export function Training() {
 
   const loadEntry = entry => {
     const day = dayKey(entry);
-    const p = PLANS[entry.data?.plan] ? entry.data.plan : plan;
+    const p = allPlans[entry.data?.plan] ? entry.data.plan : plan;
     const loaded = {};
     const loadedCardio = [];
     for (const ex of entry.data?.exercises || []) {
@@ -166,10 +185,10 @@ export function Training() {
       loaded[exerciseKey(ex)] = (ex.sets || []).map(s => ({ kg: showNum(s.kg), reps: String(s.reps ?? ""), done: Boolean(s.done) }));
     }
     // Saved alternatives (e.g. Hip Thrust instead of Glute Bridge) → restore the swap on the plan position.
-    if (PLANS[p]) {
+    if (allPlans[p]) {
       const planSwaps = {};
-      for (const [planId] of PLANS[p].items) {
-        if (loaded[planId]) continue;
+      for (const [planId] of allPlans[p].items) {
+        if (!planId || loaded[planId]) continue;
         const alt = alternativesFor(planId).find(a => loaded[a.id]);
         if (alt) planSwaps[planId] = alt.id;
       }
@@ -179,6 +198,12 @@ export function Training() {
     setWorkoutDate(day); setMonth(day.slice(0, 7)); setPlan(p);
     setEditingId(entry.id); setSets(loaded); setDirty(false);
   };
+
+  // User plans arrive after the auto-loaded workout → switch to its custom plan once it is known.
+  useEffect(() => {
+    const saved = editingEntry?.data?.plan;
+    if (saved && saved !== plan && saved.startsWith("U") && allPlans[saved] && !dirty) setPlan(saved);
+  }, [allPlans]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Opening the tab (or entries arriving from the server later) → show the workout already saved for the selected day.
   const autoLoaded = useRef(null);
@@ -202,6 +227,27 @@ export function Training() {
     // Cardio entered for this day stays when switching the strength plan.
     const cardioKeys = new Set(cardio.map(c => c.key));
     setPlan(k); setSets(cur => Object.fromEntries(Object.entries(cur).filter(([key]) => cardioKeys.has(key)))); setDirty(cardio.length > 0);
+  };
+
+  const saveUserPlan = async data => {
+    try {
+      const created = await api("/api/plans", { method: "POST", body: JSON.stringify(data) });
+      setUserPlans(cur => [...cur, created]);
+      setBuilderOpen(false);
+      toast(`Zapisano plan „${created.name}”`);
+      const key = "U" + created.id;
+      if (!dirty && !editingId) setPlan(key);
+    } catch (err) { reportError(err); }
+  };
+  const removeUserPlan = async () => {
+    const id = currentPlan.userPlanId;
+    if (!id || !window.confirm(`Usunąć plan „${currentPlan.name}”? Zapisane treningi zostaną.`)) return;
+    try {
+      await api(`/api/plans/${id}`, { method: "DELETE" });
+      setUserPlans(cur => cur.filter(p => p.id !== id));
+      setPlan("A");
+      toast("Usunięto plan", { type: "info" });
+    } catch (err) { reportError(err); }
   };
 
   const getCardio = item => sets[item.key]?.[0] || EMPTY_CARDIO;
@@ -314,7 +360,8 @@ export function Training() {
     exercises.push(...cardioDone);
     const data = {
       plan: cardioOnly ? "CARDIO" : plan,
-      name: cardioOnly ? "Cardio" : PLANS[plan].name + (cardioDone.length ? " + cardio" : ""),
+      name: cardioOnly ? "Cardio" : currentPlan.name + (cardioDone.length ? " + cardio" : ""),
+      ...(!cardioOnly && currentPlan.userPlanId ? { planShort: currentPlan.short } : {}),
       exercises, completed: exercises.filter(ex => ex.sets.some(s => s.done)).map(ex => ex.name), total: items.length + cardio.length };
     setSaving(true);
     try {
@@ -386,11 +433,15 @@ export function Training() {
           <input className="date-input" type="date" aria-label="Data treningu" value={workoutDate} onChange={e => changeWorkoutDate(e.target.value)} />
         </div>
         <p className="muted small-text">Jaki trening wykonujesz?</p>
-        <div className="segmented">
-          {Object.entries(PLANS).map(([k, p]) => <button key={k} type="button" className={plan === k ? "active" : ""} onClick={() => changePlan(k)}>{p.short}</button>)}
+        <div className="segmented plans-segmented">
+          {Object.entries(allPlans).map(([k, p]) => <button key={k} type="button" className={(plan === k ? "active" : "") + (p.userPlanId ? " user-plan" : "")} onClick={() => changePlan(k)} title={p.name}>{p.short}</button>)}
+          <button type="button" className="add-plan" aria-label="Stwórz własny plan" title="Stwórz własny plan" onClick={() => setBuilderOpen(true)}><Plus size={18} /></button>
         </div>
-        <h3 className="plan-name">{PLANS[plan].name}</h3>
-        <p className="muted small-text">{PLANS[plan].focus}</p>
+        <div className="row gap plan-name-row">
+          <h3 className="plan-name grow">{currentPlan.name}</h3>
+          {currentPlan.userPlanId && <button type="button" className="icon-btn danger" aria-label={`Usuń plan ${currentPlan.name}`} onClick={removeUserPlan}><Trash2 size={16} /></button>}
+        </div>
+        <p className="muted small-text">{currentPlan.focus}</p>
       </section>
 
       {items.map((item, idx) => {
@@ -454,7 +505,7 @@ export function Training() {
           <div><p className="eyebrow">STREFA CARDIO</p><h3>Bieżnia, orbitrek, rower…</h3></div>
           <span className="cardio-badge">❤️ cardio</span>
         </div>
-        <p className="muted small-text">Kliknij, na czym ćwiczysz — dodasz to do treningu z tego dnia (możesz połączyć np. plan {PLANS[plan].short} + bieżnię albo zrobić samo cardio).</p>
+        <p className="muted small-text">Kliknij, na czym ćwiczysz — dodasz to do treningu z tego dnia (możesz połączyć np. plan {currentPlan.short} + bieżnię albo zrobić samo cardio).</p>
         <div className="cardio-quick">
           {CARDIO_EXERCISES.map(ex => {
             const added = cardio.some(c => c.key === ex.id);
@@ -585,6 +636,10 @@ export function Training() {
           const exercise = lib || { name: demo.name, original: null, muscle: demo.muscle, anim, tips: "" };
           return <ExerciseDemo exercise={exercise} generic={generic} />;
         })()}
+      </BottomSheet>
+
+      <BottomSheet open={builderOpen} onClose={() => setBuilderOpen(false)} title="Własny plan treningowy">
+        {builderOpen && <PlanBuilder onCancel={() => setBuilderOpen(false)} onSave={saveUserPlan} />}
       </BottomSheet>
 
       {restKey && <RestTimer startKey={restKey} onClose={() => setRestKey(null)} />}

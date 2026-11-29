@@ -1,11 +1,19 @@
 import React, { useState } from "react";
-import { Check, Pencil, Scale, Trash2, X } from "lucide-react";
+import { Check, Minus, Pencil, Scale, Trash2, TrendingDown, TrendingUp, X } from "lucide-react";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { Spinner } from "../components/Spinner.jsx";
 import { WeightChart } from "../components/WeightChart.jsx";
 import { dayKey, formatLong } from "../lib/dates.js";
 import { fmtKg, num } from "../lib/format.js";
+
+/** Arrow that follows the direction of the change (up = increase, down = decrease), without judging it. */
+export function TrendIcon({ change, size = 16 }) {
+  if (change == null) return null;
+  if (change > 0) return <TrendingUp size={size} aria-label="wzrost" className="trend up" />;
+  if (change < 0) return <TrendingDown size={size} aria-label="spadek" className="trend down" />;
+  return <Minus size={size} aria-label="bez zmian" className="trend" />;
+}
 
 export function Progress() {
   const { user, entries, settings, today, createEntry, updateEntry, deleteEntry, reportError } = useApp();
@@ -47,7 +55,8 @@ export function Progress() {
   };
 
   const start = settings.startWeight || (weights.length ? num(weights[weights.length - 1].data?.kg) : null);
-  const lost = start && latest ? start - latest : null;
+  // Change = latest − start: an increase is shown with an UP arrow, a decrease with a DOWN arrow.
+  const change = start && latest ? Math.round((latest - start) * 10) / 10 : null;
   const list = showAll ? weights : weights.slice(0, 10);
 
   return (
@@ -57,7 +66,7 @@ export function Progress() {
       <section className="stats-grid">
         <article className="stat-card"><div className="stat-top"><span>Aktualnie</span><Scale size={16} /></div><b>{latest ? fmtKg(latest) : "—"} <small>kg</small></b></article>
         <article className="stat-card"><div className="stat-top"><span>Cel</span></div><b>{settings.targetWeight ? fmtKg(settings.targetWeight) : "—"} <small>kg</small></b></article>
-        <article className="stat-card"><div className="stat-top"><span>Zmiana od startu</span></div><b className={lost > 0 ? "good" : ""}>{lost != null ? (lost > 0 ? "−" : "+") + fmtKg(Math.abs(lost)) : "—"} <small>kg</small></b></article>
+        <article className="stat-card"><div className="stat-top"><span>Zmiana od startu</span><TrendIcon change={change} /></div><b className={change < 0 ? "good" : ""}>{change != null ? (change < 0 ? "−" : change > 0 ? "+" : "") + fmtKg(Math.abs(change)) : "—"} <small>kg</small></b></article>
         <article className="stat-card"><div className="stat-top"><span>Do celu</span></div><b>{latest && settings.targetWeight ? fmtKg(Math.max(0, latest - settings.targetWeight)) : "—"} <small>kg</small></b></article>
       </section>
 

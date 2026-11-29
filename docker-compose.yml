@@ -13,6 +13,16 @@ services:
       PORT: 3000
       ABACUS_API_KEY: ${ABACUS_API_KEY:-}
       ABACUS_MODEL: ${ABACUS_MODEL:-gpt-4.1-mini}
+      # tani model do „Stwórz posiłek” (opcjonalne)
+      ABACUS_CHEAP_MODEL: ${ABACUS_CHEAP_MODEL:-gpt-4o-mini}
+      # adres aplikacji do linków w mailach, np. https://fitness.example.pl (opcjonalne)
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      # opcjonalne — rejestracja działa bez SMTP (konto jest wtedy aktywne od razu)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-SkryFitness <noreply@example.com>}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
       interval: 30s
