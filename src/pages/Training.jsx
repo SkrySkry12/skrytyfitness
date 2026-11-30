@@ -65,7 +65,7 @@ function calendarBadge(e) {
 }
 
 export function Training() {
-  const { entries, today, createEntry, updateEntry, deleteEntry, reportError } = useApp();
+  const { user, entries, today, createEntry, updateEntry, deleteEntry, reportError } = useApp();
   const toast = useToast();
   const [workoutDate, setWorkoutDate] = useState(today);
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -99,6 +99,13 @@ export function Training() {
     return out;
   }, [userPlans]);
   const currentPlan = allPlans[plan] || PLANS.A;
+  // Zwykli użytkownicy widzą tylko plan A + własne plany; admin widzi wszystkie.
+  const visiblePlans = useMemo(
+    () => user?.role === 'admin'
+      ? allPlans
+      : Object.fromEntries(Object.entries(allPlans).filter(([k]) => k === 'A' || k.startsWith('U'))),
+    [allPlans, user?.role]
+  );
 
   const workouts = useMemo(() => entries.filter(e => e.kind === "workout"), [entries]);
   const workoutsByDate = useMemo(() => workouts.reduce((acc, e) => { (acc[dayKey(e)] ??= []).push(e); return acc; }, {}), [workouts]);
@@ -479,7 +486,7 @@ export function Training() {
         </div>
         <p className="muted small-text">Jaki trening wykonujesz?</p>
         <div className="segmented plans-segmented">
-          {Object.entries(allPlans).map(([k, p]) => <button key={k} type="button" className={(plan === k ? "active" : "") + (p.userPlanId ? " user-plan" : "")} onClick={() => changePlan(k)} title={p.name}>{p.short}</button>)}
+          {Object.entries(visiblePlans).map(([k, p]) => <button key={k} type="button" className={(plan === k ? "active" : "") + (p.userPlanId ? " user-plan" : "")} onClick={() => changePlan(k)} title={p.name}>{p.short}</button>)}
           <button type="button" className="add-plan" aria-label="Stwórz własny plan" title="Stwórz własny plan" onClick={() => setBuilderOpen(true)}><Plus size={18} /></button>
         </div>
         <div className="row gap share-actions">
