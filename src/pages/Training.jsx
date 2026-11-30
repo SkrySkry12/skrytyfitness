@@ -9,7 +9,7 @@ import { ExerciseDemo } from "../exercises-animations.jsx";
 import { PlanBuilder } from "../components/PlanBuilder.jsx";
 import { RedeemCodeSheet, ShareCodeSheet } from "../components/ShareSheet.jsx";
 import { api } from "../lib/api.js";
-import { PLANS, EXERCISES, MUSCLES, CARDIO_EXERCISES, CARDIO_ICONS, exerciseLabel, exerciseKey, findExercise, alternativesFor, animationFor, parseScheme, isCardio, isTimed, cardioSummary } from "../lib/exercises.js";
+import { PLANS, EXERCISES, MUSCLES, CARDIO_EXERCISES, CARDIO_ICONS, exerciseLabel, exerciseKey, findExercise, alternativesFor, animationFor, parseScheme, isCardio, isTimed, cardioSummary, builtinPlanPayload } from "../lib/exercises.js";
 import { dayKey, formatLong, formatDayMonth, shiftMonth } from "../lib/dates.js";
 import { decimalInput, fmtKg, num, pl } from "../lib/format.js";
 
@@ -495,7 +495,11 @@ export function Training() {
         </div>
         <div className="row gap plan-name-row">
           <h3 className="plan-name grow">{currentPlan.name}</h3>
-          {currentPlan.userPlanId && <button type="button" className="icon-btn" aria-label={`Udostępnij plan ${currentPlan.name}`} title="Udostępnij plan" onClick={() => { const up = userPlans.find(x => x.id === currentPlan.userPlanId); if (up) sharePlan(up); }}><Share2 size={16} /></button>}
+          <button type="button" className="secondary small" onClick={() => {
+            const up = currentPlan.userPlanId ? userPlans.find(x => x.id === currentPlan.userPlanId) : null;
+            const payload = up || builtinPlanPayload(plan);
+            if (payload) sharePlan(payload);
+          }}><Share2 size={14} /> Udostępnij plan</button>
           {currentPlan.userPlanId && <button type="button" className="icon-btn danger" aria-label={`Usuń plan ${currentPlan.name}`} onClick={removeUserPlan}><Trash2 size={16} /></button>}
         </div>
         <p className="muted small-text">{currentPlan.focus}</p>

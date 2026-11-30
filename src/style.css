@@ -819,3 +819,5 @@ body.has-rest-timer .toast-stack { bottom: calc(146px + var(--safe-bottom)); }
 .avatar { border-radius: 50%; object-fit: cover; flex: 0 0 auto; border: 2px solid var(--accent); }
 .avatar-initials { display: inline-flex; align-items: center; justify-content: center; font-weight: 800; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .file-btn { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.admin-plans { display: flex; flex-direction: column; gap: 10px; }
+.admin-plans h4 { margin: 8px 0 0; }
