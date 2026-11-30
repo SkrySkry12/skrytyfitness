@@ -301,6 +301,10 @@ export const PLANS = {
   C: { short: "C", name: "FBW C — Piątek", focus: "Całe ciało + stabilizacja", items: [
     ["chest-press", "3 × 12"], ["lat-pulldown", "3 × 12"], ["leg-press", "3 × 12"], ["hip-thrust", "2 × 12"],
     ["biceps-curl", "2 × 12"], ["triceps-pushdown", "2 × 12"], ["side-plank", "2 × 15–20 s"]] },
+  D: { short: "D", name: "FBW D — Full Body + ABS", focus: "Całe ciało + brzuch", items: [
+    ["db-bench-press", "3 × 10–12"], ["lat-pulldown", "3 × 10–12"], ["leg-press", "3 × 12"], ["seated-leg-curl", "3 × 12"],
+    ["face-pull", "2 × 15"], ["glute-bridge", "2 × 12"],
+    ["plank", "3 × 20–30 s"], ["side-plank", "2 × 15–20 s"], ["bird-dog", "2 × 10 / strona"]] },
   HOME: { short: "DOM", name: "Trening domowy", focus: "Bez sprzętu · spokojne tempo", items: [
     ["chair-squat", "3 × 12"], ["wall-pushup", "3 × 8–12"], ["glute-bridge", "3 × 15"], ["bird-dog", "2 × 10 / strona"],
     ["lunges-in-place", "2 × 8 / noga"], ["knee-plank", "3 × 20 s"]] }
