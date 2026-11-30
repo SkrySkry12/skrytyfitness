@@ -305,6 +305,11 @@ export const PLANS = {
     ["db-bench-press", "3 × 10–12"], ["lat-pulldown", "3 × 10–12"], ["leg-press", "3 × 12"], ["seated-leg-curl", "3 × 12"],
     ["face-pull", "2 × 15"], ["glute-bridge", "2 × 12"],
     ["plank", "3 × 20–30 s"], ["side-plank", "2 × 15–20 s"], ["bird-dog", "2 × 10 / strona"]] },
+  D: { short: "D", name: "FBW D — Full Body + Brzuch", focus: "Całe ciało · dodatkowy trening mięśni brzucha i stabilizacji", items: [
+    ["chest-press", "3 × 10–12"], ["seated-row", "3 × 10–12"], ["leg-press", "3 × 12"], ["seated-leg-curl", "2 × 12"],
+    ["shoulder-press", "2 × 10–12"], ["glute-bridge", "2 × 12"], ["bird-dog", "2 × 10 / strona"],
+    ["plank", "2 × 20–30 s"], ["side-plank", "2 × 15–20 s"]
+  ] },
   HOME: { short: "DOM", name: "Trening domowy", focus: "Bez sprzętu · spokojne tempo", items: [
     ["chair-squat", "3 × 12"], ["wall-pushup", "3 × 8–12"], ["glute-bridge", "3 × 15"], ["bird-dog", "2 × 10 / strona"],
     ["lunges-in-place", "2 × 8 / noga"], ["knee-plank", "3 × 20 s"]] }
