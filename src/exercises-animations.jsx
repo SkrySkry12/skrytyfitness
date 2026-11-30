@@ -165,7 +165,7 @@ const ANIMS = {
   // Standing side view: arms almost straight (slight elbow flexion, fa > ua), dumbbells from thighs to shoulder height.
   "front-raise": {
     dur: 2.8, handProp: "dumbbell",
-    frames: pingpong(merge(STAND, { ua: 6, fa: 14 }), merge(STAND, { ua: 86, fa: 98 }))
+    frames: pingpong(merge(STAND, { ua: 2, fa: 6 }), merge(STAND, { ua: 75, fa: 80 }))
   },
   "face-pull": {
     dur: 2.8, handProp: "handle", props: tower(178),

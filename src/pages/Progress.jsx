@@ -73,8 +73,8 @@ export function Progress() {
       <section className="card">
         <h3>Dodaj pomiar</h3>
         <div className="form-grid three">
-          <label className="field"><span>Waga <small>(kg)</small></span><input type="number" step="0.1" inputMode="decimal" value={kg} onChange={e => setKg(e.target.value)} /></label>
-          <label className="field"><span>Brzuch <small>(cm)</small></span><input type="number" inputMode="decimal" value={waist} onChange={e => setWaist(e.target.value)} placeholder="opcjonalnie" /></label>
+          <label className="field"><span>Waga <small>(kg)</small></span><input type="text" inputMode="decimal" pattern="[0-9]*[.,]?[0-9]*" value={kg} onChange={e => setKg(e.target.value)} /></label>
+          <label className="field"><span>Brzuch <small>(cm)</small></span><input type="text" inputMode="decimal" pattern="[0-9]*[.,]?[0-9]*" value={waist} onChange={e => setWaist(e.target.value)} placeholder="opcjonalnie" /></label>
           <label className="field"><span>Data</span><input type="date" value={date} max={today} onChange={e => setDate(e.target.value || today)} /></label>
         </div>
         <button type="button" className="primary full" disabled={saving || !(num(kg) > 0)} onClick={add}>{saving ? <Spinner /> : <Check size={18} />} Zapisz pomiar</button>
@@ -91,8 +91,8 @@ export function Progress() {
         {list.map(e => edit?.id === e.id ? (
           <div className="weight-row editing" key={e.id}>
             <input type="date" aria-label="Data pomiaru" value={edit.date} onChange={ev => setEdit(v => ({ ...v, date: ev.target.value }))} />
-            <input type="number" step="0.1" aria-label="Waga" value={edit.kg} onChange={ev => setEdit(v => ({ ...v, kg: ev.target.value }))} />
-            <input type="number" aria-label="Obwód brzucha" placeholder="cm" value={edit.waist} onChange={ev => setEdit(v => ({ ...v, waist: ev.target.value }))} />
+            <input type="text" inputMode="decimal" pattern="[0-9]*[.,]?[0-9]*" aria-label="Waga" value={edit.kg} onChange={ev => setEdit(v => ({ ...v, kg: ev.target.value }))} />
+            <input type="text" inputMode="decimal" pattern="[0-9]*[.,]?[0-9]*" aria-label="Obwód brzucha" placeholder="cm" value={edit.waist} onChange={ev => setEdit(v => ({ ...v, waist: ev.target.value }))} />
             <button type="button" className="icon-btn success" aria-label="Zapisz" onClick={saveEdit}><Check size={18} /></button>
             <button type="button" className="icon-btn" aria-label="Anuluj" onClick={() => setEdit(null)}><X size={18} /></button>
           </div>

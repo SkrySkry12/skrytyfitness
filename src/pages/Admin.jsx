@@ -74,39 +74,38 @@ export function Admin() {
           <button type="button" className="icon-btn" aria-label="Odśwież" onClick={load}><RefreshCw size={16} /></button>
         </div>
         {!users ? <Spinner /> : (
-          <div className="admin-table-wrap">
-            <table className="admin-table">
-              <thead>
-                <tr><th>Login</th><th>E-mail</th><th>Treningi</th><th>Wpisy</th><th>Ostatnio</th><th>Rola</th><th /></tr>
-              </thead>
-              <tbody>
-                {users.map(u => {
-                  const self = u.username === user.username;
-                  return (
-                    <tr key={u.id}>
-                      <td><b>{u.username}</b>{self && <small className="muted"> (Ty)</small>}<br /><small className="muted">od {fmtDate(u.created_at)}</small></td>
-                      <td>{u.email || <span className="muted">—</span>}{u.email && <><br /><small className={u.email_verified ? "good" : "muted"}>{u.email_verified ? "✓ potwierdzony" : "niepotwierdzony"}</small></>}{u.pending_email && <><br /><small className="muted">oczekuje: {u.pending_email}</small></>}</td>
-                      <td>{u.workouts}</td>
-                      <td>{u.entries}</td>
-                      <td>{fmtDate(u.last_entry)}</td>
-                      <td>
-                        <select aria-label={`Rola: ${u.username}`} value={u.role} disabled={self || busyId === u.id} onChange={e => changeRole(u, e.target.value)}>
-                          <option value="user">użytkownik</option>
-                          <option value="admin">admin</option>
-                        </select>
-                      </td>
-                      <td className="admin-actions">
-                        <button type="button" className="icon-btn" aria-label={`Motyw: ${u.username}`} title={`Motyw${u.premium_themes ? " · Premium" : ""}`} onClick={() => setThemeFor(u)}><Palette size={16} /></button>
-                        <button type="button" className="icon-btn" aria-label={`Plany: ${u.username}`} title="Plany" onClick={() => setPlansFor(u)}><ClipboardList size={16} /></button>
-                        {(u.email || u.pending_email) && (!u.email_verified || u.pending_email) && <button type="button" className="icon-btn" aria-label={`Wyślij link weryfikacyjny: ${u.username}`} title="Wyślij link weryfikacyjny" disabled={busyId === u.id} onClick={() => resend(u)}><MailCheck size={16} /></button>}
-                        {u.email && !u.email_verified && <button type="button" className="icon-btn" aria-label={`Oznacz e-mail jako potwierdzony: ${u.username}`} title="Oznacz jako potwierdzony" disabled={busyId === u.id} onClick={() => markVerified(u)}><CheckCircle size={16} /></button>}
-                        {!self && <button type="button" className="icon-btn danger" aria-label={`Usuń ${u.username}`} disabled={busyId === u.id} onClick={() => remove(u)}><Trash2 size={16} /></button>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="admin-user-list">
+            {users.map(u => {
+              const self = u.username === user.username;
+              return (
+                <article className="admin-user-card" key={u.id}>
+                  <div className="admin-user-card-head">
+                    <span className="avatar avatar-initials admin-avatar">{(u.username || "?").charAt(0).toUpperCase()}</span>
+                    <div className="grow admin-user-name">
+                      <b>{u.username}</b>{self && <small className="muted"> (Ty)</small>}
+                      <small className="muted">od {fmtDate(u.created_at)}</small>
+                    </div>
+                    <select className="admin-role-select" aria-label={`Rola: ${u.username}`} value={u.role} disabled={self || busyId === u.id} onChange={e => changeRole(u, e.target.value)}>
+                      <option value="user">użytkownik</option>
+                      <option value="admin">admin</option>
+                    </select>
+                  </div>
+                  <div className="admin-user-email">
+                    {u.email ? <span>{u.email}</span> : <span className="muted">—</span>}
+                    {u.email && <small className={u.email_verified ? "good" : "muted"}>{u.email_verified ? "✓ potwierdzony" : "niepotwierdzony"}</small>}
+                    {u.pending_email && <small className="muted">oczekuje: {u.pending_email}</small>}
+                  </div>
+                  <small className="admin-user-stats muted">Treningi: {u.workouts} · Wpisy: {u.entries} · Ostatnio: {fmtDate(u.last_entry)}</small>
+                  <div className="admin-card-actions">
+                    <button type="button" className="icon-btn" aria-label={`Plany: ${u.username}`} title="Plany" onClick={() => setPlansFor(u)}><ClipboardList size={18} /></button>
+                    <button type="button" className="icon-btn" aria-label={`Motyw: ${u.username}`} title={`Motyw${u.premium_themes ? " · Premium" : ""}`} onClick={() => setThemeFor(u)}><Palette size={18} /></button>
+                    {(u.email || u.pending_email) && (!u.email_verified || u.pending_email) && <button type="button" className="icon-btn" aria-label={`Wyślij link weryfikacyjny: ${u.username}`} title="Wyślij link weryfikacyjny" disabled={busyId === u.id} onClick={() => resend(u)}><MailCheck size={18} /></button>}
+                    {u.email && !u.email_verified && <button type="button" className="icon-btn" aria-label={`Oznacz e-mail jako potwierdzony: ${u.username}`} title="Oznacz jako potwierdzony" disabled={busyId === u.id} onClick={() => markVerified(u)}><CheckCircle size={18} /></button>}
+                    {!self && <button type="button" className="icon-btn danger" aria-label={`Usuń ${u.username}`} title="Usuń konto" disabled={busyId === u.id} onClick={() => remove(u)}><Trash2 size={18} /></button>}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>
