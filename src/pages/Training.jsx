@@ -103,7 +103,7 @@ export function Training() {
   const visiblePlans = useMemo(
     () => user?.role === 'admin'
       ? allPlans
-      : Object.fromEntries(Object.entries(allPlans).filter(([k]) => k === 'A' || k.startsWith('U'))),
+      : Object.fromEntries(Object.entries(allPlans).filter(([k]) => k === 'A' || k === 'D' || k.startsWith('U'))),
     [allPlans, user?.role]
   );
 
