@@ -74,5 +74,20 @@ export async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS user_plans_user_idx ON user_plans(user_id);
+    -- 2.6.0: share codes + profile
+    CREATE TABLE IF NOT EXISTS share_codes (
+      id SERIAL PRIMARY KEY,
+      code VARCHAR(8) UNIQUE NOT NULL,
+      creator_id INT REFERENCES users(id) ON DELETE CASCADE,
+      type VARCHAR(10) NOT NULL CHECK (type IN ('workout','plan')),
+      payload JSONB NOT NULL,
+      uses_left INT,
+      uses_total INT NOT NULL DEFAULT 0,
+      label TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS share_codes_creator_idx ON share_codes(creator_id);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(50);
   `);
 }

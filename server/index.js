@@ -102,10 +102,10 @@ async function getSettings(userId) {
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/me", h(async (req, res) => {
   if (!req.session.userId) return res.json({ authenticated: false, username: null, registration: true });
-  const r = await pool.query("SELECT username, role, email, email_verified, pending_email FROM users WHERE id=$1", [req.session.userId]);
+  const r = await pool.query("SELECT username, role, email, email_verified, pending_email, avatar, display_name FROM users WHERE id=$1", [req.session.userId]);
   if (!r.rowCount) return res.json({ authenticated: false, username: null, registration: true });
   const u = r.rows[0];
-  res.json({ authenticated: true, username: u.username, role: u.role || "user", email: u.email || null, email_verified: !!u.email_verified, pending_email: u.pending_email || null });
+  res.json({ authenticated: true, username: u.username, role: u.role || "user", email: u.email || null, email_verified: !!u.email_verified, pending_email: u.pending_email || null, avatar: u.avatar || null, display_name: u.display_name || null });
 }));
 
 const registerLimiter = rateLimit({
@@ -257,6 +257,98 @@ app.delete("/api/plans/:id", auth, validId, h(async (req, res) => {
   const r = await pool.query("DELETE FROM user_plans WHERE id=$1 AND user_id=$2", [req.entryId, req.session.userId]);
   if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono planu." });
   res.json({ ok: true });
+}));
+
+// ---------- share codes ----------
+const SHARE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I to avoid confusion
+const newShareCode = () => Array.from(crypto.randomBytes(6), b => SHARE_ALPHABET[b % SHARE_ALPHABET.length]).join("");
+const shareLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false,
+  message: { error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." }
+});
+const shareCodeParam = req => String(req.params.code || "").trim().toUpperCase();
+
+app.post("/api/share", auth, h(async (req, res) => {
+  const parsed = z.object({
+    type: z.enum(["workout", "plan"]),
+    payload: z.record(z.any()),
+    uses_left: z.coerce.number().int().min(1).max(999).optional().nullable(),
+    label: z.string().trim().max(100).optional().nullable()
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Nieprawidłowe dane do udostępnienia." });
+  const { type, payload, label } = parsed.data;
+  if (type === "plan" && !planSchema.safeParse(payload).success) return res.status(400).json({ error: "Nieprawidłowy plan." });
+  if (type === "workout" && !Array.isArray(payload.exercises)) return res.status(400).json({ error: "Trening nie zawiera ćwiczeń." });
+  if (JSON.stringify(payload).length > 60000) return res.status(413).json({ error: "Za dużo danych do udostępnienia." });
+  const usesLeft = parsed.data.uses_left ?? 1;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const { rows } = await pool.query(
+        "INSERT INTO share_codes(code,creator_id,type,payload,uses_left,label) VALUES($1,$2,$3,$4,$5,$6) RETURNING id, code",
+        [newShareCode(), req.session.userId, type, JSON.stringify(payload), usesLeft, label || null]);
+      return res.status(201).json(rows[0]);
+    } catch (error) {
+      if (error.code !== "23505") throw error; // code collision → try again
+    }
+  }
+  res.status(500).json({ error: "Nie udało się wygenerować kodu. Spróbuj ponownie." });
+}));
+
+app.get("/api/share", auth, h(async (req, res) => {
+  const { rows } = await pool.query(
+    "SELECT id, code, type, label, uses_left, uses_total, created_at FROM share_codes WHERE creator_id=$1 ORDER BY id DESC", [req.session.userId]);
+  res.json(rows);
+}));
+
+app.get("/api/share/:code", shareLimiter, h(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT s.type, s.payload, s.label, s.uses_left, COALESCE(u.display_name, u.username) AS creator
+     FROM share_codes s LEFT JOIN users u ON u.id=s.creator_id WHERE s.code=$1`, [shareCodeParam(req)]);
+  if (!rows.length) return res.status(404).json({ error: "Nie znaleziono takiego kodu." });
+  if (rows[0].uses_left === 0) return res.status(410).json({ error: "Kod już wyczerpany." });
+  res.json(rows[0]);
+}));
+
+app.post("/api/share/:code/redeem", auth, shareLimiter, h(async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query("SELECT id, type, payload, uses_left FROM share_codes WHERE code=$1 FOR UPDATE", [shareCodeParam(req)]);
+    if (!rows.length) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Nie znaleziono takiego kodu." }); }
+    const s = rows[0];
+    if (s.uses_left !== null && s.uses_left <= 0) { await client.query("ROLLBACK"); return res.status(410).json({ error: "Kod już wyczerpany." }); }
+    const upd = await client.query(
+      "UPDATE share_codes SET uses_left = CASE WHEN uses_left IS NULL THEN NULL ELSE uses_left - 1 END, uses_total = uses_total + 1 WHERE id=$1 RETURNING uses_left",
+      [s.id]);
+    await client.query("COMMIT");
+    res.json({ type: s.type, payload: s.payload, uses_left: upd.rows[0].uses_left });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally { client.release(); }
+}));
+
+app.delete("/api/share/:id", auth, validId, h(async (req, res) => {
+  const r = await pool.query("DELETE FROM share_codes WHERE id=$1 AND creator_id=$2", [req.entryId, req.session.userId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono kodu." });
+  res.json({ ok: true });
+}));
+
+// ---------- profile ----------
+app.patch("/api/profile", auth, h(async (req, res) => {
+  const parsed = z.object({
+    display_name: z.string().trim().max(50).optional().nullable(),
+    avatar: z.string().max(120000).refine(v => v === "" || v.startsWith("data:image/"), "avatar").optional().nullable()
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Nazwa może mieć maks. 50 znaków, a zdjęcie musi być obrazem." });
+  const sets = [], vals = [];
+  if (parsed.data.display_name !== undefined) { vals.push(parsed.data.display_name || null); sets.push(`display_name=$${vals.length}`); }
+  if (parsed.data.avatar !== undefined) { vals.push(parsed.data.avatar || null); sets.push(`avatar=$${vals.length}`); }
+  if (!sets.length) return res.status(400).json({ error: "Brak zmian." });
+  vals.push(req.session.userId);
+  const { rows } = await pool.query(`UPDATE users SET ${sets.join(", ")} WHERE id=$${vals.length} RETURNING avatar, display_name`, vals);
+  if (!rows.length) return res.status(401).json({ error: "Zaloguj się ponownie." });
+  res.json(rows[0]);
 }));
 
 app.post("/api/login", loginLimiter, h(async (req, res) => {
