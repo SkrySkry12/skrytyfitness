@@ -311,7 +311,7 @@ function App() {
   if (needsOnboarding(rawSettings)) {
     return (
       <AppContext.Provider value={ctx}>
-        <Onboarding user={user} initial={mergeSettings({}, user.username)}
+        <Onboarding user={user} initial={mergeSettings(rawSettings, user.username)}
           onFinish={async s => { try { await saveSettings(s); toast("Gotowe! Powodzenia 💪"); } catch (err) { reportError(err); } }} />
       </AppContext.Provider>
     );

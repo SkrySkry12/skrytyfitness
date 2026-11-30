@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Activity, ArrowLeft, ArrowRight, Bell, Check, Palette, Target } from "lucide-react";
 import { GoalFields, TdeeCalculator } from "./GoalsForm.jsx";
 import { Spinner } from "./Spinner.jsx";
+import { THEMES, canUseTheme } from "../lib/themes.js";
 
 /** First-run wizard shown when the account has no saved settings yet. */
 export function Onboarding({ user, initial, onFinish }) {
@@ -42,9 +43,10 @@ export function Onboarding({ user, initial, onFinish }) {
         )}
         {step === 2 && (
           <div className="theme-picker">
-            {[["blue", "Niebieski"], ["pink", "Różowy"]].map(([id, label]) => (
-              <button key={id} type="button" className={`theme-option theme-${id}` + (draft.theme === id ? " active" : "")} onClick={() => patch({ theme: id })}>
-                <span className="theme-swatch" /> {label} {draft.theme === id && <Check size={16} />}
+            {THEMES.filter(t => canUseTheme(user, t.id) || t.id === initial.theme).map(t => (
+              <button key={t.id} type="button" className={"theme-option" + (draft.theme === t.id ? " active" : "")}
+                style={draft.theme === t.id ? { borderColor: t.a1 } : undefined} onClick={() => patch({ theme: t.id })}>
+                <span className="theme-swatch" style={{ background: `linear-gradient(135deg, ${t.a1}, ${t.a2})` }} /> {t.label} {draft.theme === t.id && <Check size={16} className="theme-check" />}
               </button>
             ))}
           </div>
