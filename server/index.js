@@ -259,6 +259,50 @@ app.delete("/api/plans/:id", auth, validId, h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- admin: plans of a given user ----------
+const planOut = r => ({ id: r.id, ...r.data, createdAt: r.created_at });
+const PLAN_INVALID = "Podaj nazwę planu (max 20 znaków), skrót 1–3 znaki i co najmniej jedno ćwiczenie.";
+const adminPlanUser = async (req, res) => {
+  const u = await pool.query("SELECT 1 FROM users WHERE id=$1", [req.entryId]);
+  if (!u.rowCount) { res.status(404).json({ error: "Nie znaleziono użytkownika." }); return false; }
+  return true;
+};
+const planIdParam = req => { const n = Number(req.params.planId); return Number.isSafeInteger(n) && n > 0 ? n : null; };
+
+app.get("/api/admin/users/:id/plans", adminOnly, validId, h(async (req, res) => {
+  if (!(await adminPlanUser(req, res))) return;
+  const { rows } = await pool.query("SELECT id, data, created_at FROM user_plans WHERE user_id=$1 ORDER BY id", [req.entryId]);
+  res.json(rows.map(planOut));
+}));
+
+app.post("/api/admin/users/:id/plans", adminOnly, validId, h(async (req, res) => {
+  const parsed = planSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: PLAN_INVALID });
+  if (!(await adminPlanUser(req, res))) return;
+  const count = await pool.query("SELECT COUNT(*)::int AS n FROM user_plans WHERE user_id=$1", [req.entryId]);
+  if (count.rows[0].n >= 10) return res.status(400).json({ error: "Ten użytkownik ma już 10 planów (maksimum)." });
+  const { rows } = await pool.query("INSERT INTO user_plans(user_id,data) VALUES($1,$2) RETURNING id, data, created_at", [req.entryId, JSON.stringify(parsed.data)]);
+  res.status(201).json(planOut(rows[0]));
+}));
+
+app.put("/api/admin/users/:id/plans/:planId", adminOnly, validId, h(async (req, res) => {
+  const planId = planIdParam(req);
+  if (!planId) return res.status(400).json({ error: "Nieprawidłowy identyfikator planu." });
+  const parsed = planSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: PLAN_INVALID });
+  const { rows } = await pool.query("UPDATE user_plans SET data=$1 WHERE id=$2 AND user_id=$3 RETURNING id, data, created_at", [JSON.stringify(parsed.data), planId, req.entryId]);
+  if (!rows.length) return res.status(404).json({ error: "Nie znaleziono planu tego użytkownika." });
+  res.json(planOut(rows[0]));
+}));
+
+app.delete("/api/admin/users/:id/plans/:planId", adminOnly, validId, h(async (req, res) => {
+  const planId = planIdParam(req);
+  if (!planId) return res.status(400).json({ error: "Nieprawidłowy identyfikator planu." });
+  const r = await pool.query("DELETE FROM user_plans WHERE id=$1 AND user_id=$2", [planId, req.entryId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono planu tego użytkownika." });
+  res.json({ ok: true });
+}));
+
 // ---------- share codes ----------
 const SHARE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I to avoid confusion
 const newShareCode = () => Array.from(crypto.randomBytes(6), b => SHARE_ALPHABET[b % SHARE_ALPHABET.length]).join("");

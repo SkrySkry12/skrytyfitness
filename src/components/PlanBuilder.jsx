@@ -8,12 +8,12 @@ const shortFrom = name => (name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 3) || "M
 const cleanShort = v => v.replace(/[^\p{L}\p{N}]/gu, "").toUpperCase().slice(0, 3);
 
 /** Custom workout plan builder: name + exercises from the library (grouped by muscle) + own exercises. */
-export function PlanBuilder({ onSave, onCancel }) {
-  const [name, setName] = useState("");
-  const [short, setShort] = useState(""); // ręczna literka; "" = auto z nazwy
+export function PlanBuilder({ onSave, onCancel, initial = null, saveLabel = "Zapisz plan" }) {
+  const [name, setName] = useState(initial?.name || "");
+  const [short, setShort] = useState(initial?.short || ""); // ręczna literka; "" = auto z nazwy
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState({}); // exId -> scheme
-  const [own, setOwn] = useState([]); // [{ name, scheme }]
+  const [picked, setPicked] = useState(() => Object.fromEntries((initial?.items || []).filter(i => i.exId && EXERCISES[i.exId]).map(i => [i.exId, i.scheme]))); // exId -> scheme
+  const [own, setOwn] = useState(() => (initial?.items || []).filter(i => !(i.exId && EXERCISES[i.exId])).map(i => ({ name: i.name, scheme: i.scheme }))); // [{ name, scheme }]
   const [ownName, setOwnName] = useState("");
   const [ownScheme, setOwnScheme] = useState("3 × 10");
   const [saving, setSaving] = useState(false);
@@ -110,7 +110,7 @@ export function PlanBuilder({ onSave, onCancel }) {
       <div className="plan-builder-actions">
         <button type="button" className="ghost" onClick={onCancel}>Anuluj</button>
         <button type="button" className="primary" disabled={saving || !name.trim() || !count} onClick={save}>
-          {saving ? <Spinner /> : <Check size={18} />} Zapisz plan ({count})
+          {saving ? <Spinner /> : <Check size={18} />} {saveLabel} ({count})
         </button>
       </div>
     </div>

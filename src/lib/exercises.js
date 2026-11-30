@@ -279,6 +279,17 @@ export const PLANS = {
     ["lunges-in-place", "2 × 8 / noga"], ["knee-plank", "3 × 20 s"]] }
 };
 
+/** Built-in plan → share/user-plan payload { name (max 20), short, items:[{exId, scheme, name, muscle}] }. */
+export function builtinPlanPayload(key) {
+  const p = PLANS[key];
+  if (!p) return null;
+  return {
+    name: p.name.slice(0, 20).trim(),
+    short: p.short,
+    items: p.items.map(([exId, scheme]) => ({ exId, scheme, name: EXERCISES[exId]?.name || exId, muscle: EXERCISES[exId]?.muscle || "Inne" }))
+  };
+}
+
 /** True for exercises measured in seconds (plank, dead hang…). Accepts an item, saved exercise or id. */
 export const isTimed = ex => {
   if (!ex) return false;
