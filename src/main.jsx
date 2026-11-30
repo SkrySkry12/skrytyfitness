@@ -15,6 +15,7 @@ import { Journey } from "./pages/Journey.jsx";
 import { Reports } from "./pages/Reports.jsx";
 import { Settings } from "./pages/Settings.jsx";
 import { Admin } from "./pages/Admin.jsx";
+import { THEME_IDS, themeById } from "./lib/themes.js";
 import { ShareCodes } from "./pages/ShareCodes.jsx";
 import { api, ApiError, OfflineError, enqueueEntry, flushQueue, onUnauthorized, readQueue, writeQueue } from "./lib/api.js";
 import { todayIn } from "./lib/dates.js";
@@ -36,7 +37,7 @@ const PAGES = {
 };
 const MAIN_NAV = ["dashboard", "training", "food", "progress"];
 const MORE_NAV = ["journey", "reports", "shares", "settings"];
-const THEME_COLORS = { blue: "#0a0f1e", pink: "#0f0a0d" };
+
 const OFFLINE_MSG = "Brak połączenia — zmiany zostaną zsynchronizowane po powrocie online";
 
 const pageFromUrl = () => {
@@ -53,9 +54,9 @@ const queuedAsEntries = () => readQueue().map(q => ({ id: q.tempId, entry_date: 
 
 function applyTheme(theme) {
   const root = document.documentElement;
-  root.classList.toggle("theme-pink", theme === "pink");
-  root.classList.toggle("theme-blue", theme !== "pink");
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLORS[theme] || THEME_COLORS.blue);
+  const t = themeById(theme);
+  for (const id of THEME_IDS) root.classList.toggle("theme-" + id, id === t.id);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t.bg);
 }
 
 function Register({ onLoggedIn, onBack }) {
@@ -151,7 +152,7 @@ function Login({ onLoggedIn }) {
   );
 }
 
-const userFromMe = me => ({ username: me.username, role: me.role || "user", email: me.email || null, email_verified: !!me.email_verified, pending_email: me.pending_email || null, avatar: me.avatar || null, display_name: me.display_name || null });
+const userFromMe = me => ({ username: me.username, role: me.role || "user", email: me.email || null, email_verified: !!me.email_verified, pending_email: me.pending_email || null, avatar: me.avatar || null, display_name: me.display_name || null, premium_themes: !!me.premium_themes });
 
 function App() {
   const toast = useToast();

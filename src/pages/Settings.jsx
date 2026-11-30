@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Bell, Camera, Check, Globe, KeyRound, LogOut, Mail, Palette, Target, User, UserCircle } from "lucide-react";
+import { Bell, Camera, Check, Globe, KeyRound, Lock, LogOut, Mail, Palette, Target, User, UserCircle } from "lucide-react";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { Spinner } from "../components/Spinner.jsx";
 import { GoalFields, TdeeCalculator } from "../components/GoalsForm.jsx";
 import { api } from "../lib/api.js";
+import { THEMES, canUseTheme } from "../lib/themes.js";
 import { COMMON_TIMEZONES } from "../lib/dates.js";
 import { disablePush, enablePush } from "../lib/push.js";
 
@@ -168,11 +169,18 @@ export function Settings() {
       <section className="card">
         <div className="card-title"><span className="icon-chip"><Palette size={18} /></span><div><h3>Wygląd i strefa czasowa</h3></div></div>
         <div className="theme-picker">
-          {[["blue", "Niebieski"], ["pink", "Różowy"]].map(([id, label]) => (
-            <button key={id} type="button" className={`theme-option theme-${id}` + (draft.theme === id ? " active" : "")} onClick={() => patch({ theme: id })}>
-              <span className="theme-swatch" /> {label} {draft.theme === id && <Check size={16} />}
-            </button>
-          ))}
+          {THEMES.map(t => {
+            const allowed = canUseTheme(user, t.id) || settings.theme === t.id;
+            return (
+              <button key={t.id} type="button" aria-pressed={draft.theme === t.id}
+                className={"theme-option" + (draft.theme === t.id ? " active" : "") + (allowed ? "" : " locked")}
+                style={draft.theme === t.id ? { borderColor: t.a1 } : undefined}
+                onClick={() => allowed ? patch({ theme: t.id }) : toast("Ten motyw jest w pakiecie Premium — poproś administratora o odblokowanie.", { type: "info" })}>
+                <span className="theme-swatch" style={{ background: `linear-gradient(135deg, ${t.a1}, ${t.a2})` }} /> {t.label}
+                {draft.theme === t.id ? <Check size={16} className="theme-check" /> : t.premium && <span className="premium-tag">{!allowed && <Lock size={12} />} Premium</span>}
+              </button>
+            );
+          })}
         </div>
         <label className="field"><span><Globe size={13} /> Strefa czasowa</span>
           <select value={draft.timezone} onChange={e => patch({ timezone: e.target.value })}>{tzList.map(tz => <option key={tz} value={tz}>{tz}</option>)}</select>

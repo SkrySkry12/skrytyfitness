@@ -89,5 +89,7 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS share_codes_creator_idx ON share_codes(creator_id);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(50);
+    -- 2.7.0: premium themes
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_themes BOOLEAN NOT NULL DEFAULT FALSE;
   `);
 }

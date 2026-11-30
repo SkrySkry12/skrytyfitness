@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle, ClipboardList, MailCheck, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { CheckCircle, ClipboardList, MailCheck, Palette, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { Spinner } from "../components/Spinner.jsx";
 import { api } from "../lib/api.js";
 import { AdminUserPlans } from "../components/AdminUserPlans.jsx";
+import { AdminUserTheme } from "../components/AdminUserTheme.jsx";
 
 const fmtDate = v => (v ? new Date(String(v).length <= 10 ? v + "T12:00:00" : v).toLocaleDateString("pl-PL") : "—");
 
@@ -15,6 +16,7 @@ export function Admin() {
   const [users, setUsers] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [plansFor, setPlansFor] = useState(null);
+  const [themeFor, setThemeFor] = useState(null);
 
   const load = useCallback(() => api("/api/admin/users").then(setUsers).catch(err => { reportError(err); setUsers([]); }), [reportError]);
   useEffect(() => { load(); }, [load]);
@@ -94,6 +96,7 @@ export function Admin() {
                         </select>
                       </td>
                       <td className="admin-actions">
+                        <button type="button" className="icon-btn" aria-label={`Motyw: ${u.username}`} title={`Motyw${u.premium_themes ? " · Premium" : ""}`} onClick={() => setThemeFor(u)}><Palette size={16} /></button>
                         <button type="button" className="icon-btn" aria-label={`Plany: ${u.username}`} title="Plany" onClick={() => setPlansFor(u)}><ClipboardList size={16} /></button>
                         {(u.email || u.pending_email) && (!u.email_verified || u.pending_email) && <button type="button" className="icon-btn" aria-label={`Wyślij link weryfikacyjny: ${u.username}`} title="Wyślij link weryfikacyjny" disabled={busyId === u.id} onClick={() => resend(u)}><MailCheck size={16} /></button>}
                         {u.email && !u.email_verified && <button type="button" className="icon-btn" aria-label={`Oznacz e-mail jako potwierdzony: ${u.username}`} title="Oznacz jako potwierdzony" disabled={busyId === u.id} onClick={() => markVerified(u)}><CheckCircle size={16} /></button>}
@@ -108,6 +111,8 @@ export function Admin() {
         )}
       </section>
       <AdminUserPlans target={plansFor} onClose={() => setPlansFor(null)} />
+      <AdminUserTheme target={themeFor} onClose={() => setThemeFor(null)}
+        onChange={next => { setThemeFor(next); setUsers(list => list.map(x => (x.id === next.id ? { ...x, premium_themes: next.premium_themes, theme: next.theme } : x))); }} />
     </div>
   );
 }

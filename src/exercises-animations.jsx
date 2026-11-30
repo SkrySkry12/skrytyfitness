@@ -142,7 +142,7 @@ const ANIMS = {
   },
   "shoulder-press": {
     dur: 3, handProp: "dumbbell", props: [...seatProps(), ...backrest(62, 84, 164, 6)],
-    frames: pingpong(seated({ t: 178, ua: -18, fa: 165 }), seated({ t: 178, ua: 172, fa: 176 }))
+    frames: pingpong(seated({ t: 178, ua: 14, fa: 160 }), seated({ t: 178, ua: 172, fa: 176 })) // start: elbow slightly forward/below, forearm up (no backward bend)
   },
   "db-bench-press": {
     dur: 3, handProp: "dumbbell", props: benchProps(40, 130, 156),
@@ -161,6 +161,11 @@ const ANIMS = {
   "lateral-raise": {
     view: "front", dur: 2.8, handProp: "dumbbell-f",
     frames: pingpong({ hip: [100, 123], ua: 8, fa: 10, th: 4, sh: 4 }, { hip: [100, 123], ua: 84, fa: 88, th: 4, sh: 4 })
+  },
+  // Standing side view: arms almost straight (slight elbow flexion, fa > ua), dumbbells from thighs to shoulder height.
+  "front-raise": {
+    dur: 2.8, handProp: "dumbbell",
+    frames: pingpong(merge(STAND, { ua: 6, fa: 14 }), merge(STAND, { ua: 86, fa: 98 }))
   },
   "face-pull": {
     dur: 2.8, handProp: "handle", props: tower(178),

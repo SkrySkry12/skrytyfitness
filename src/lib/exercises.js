@@ -225,10 +225,37 @@ const MUSCLE_ANIM = {
   "Tył uda": "rdl", "Przód uda": "leg-extension", "Łydki": "calf-raise", "Górne plecy": "face-pull",
   "Cardio": "jump-rope"
 };
+// Custom exercises: animation by keywords in the name (PL + EN, no diacritics) — checked in order, before the muscle map.
+// Only ids that exist in ANIMS (src/exercises-animations.jsx).
+const plain = s => String(s || "").toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const NAME_ANIM = [
+  [/front raise|przed siebie|przodem|wznos\w*( w)? przod|unoszenie\w*.* (w )?przod/, "front-raise"],
+  [/bokiem|lateral|wznos\w*( w)? bok|odwodzenie ramion/, "lateral-raise"],
+  [/nad glowe|overhead|military|ohp|wyciskanie zolniersk|arnold/, "shoulder-press"],
+  [/mlotk|hammer/, "hammer-curl"],
+  [/(uginanie|curl)\w* (nog|podudzi)|leg curl|nogi do tylu/, "seated-leg-curl"],
+  [/triceps|prostowanie (ramion|przedramion|lokci)|francuskie|pushdown|skull/, "triceps-pushdown"],
+  [/uginanie|biceps|\bcurl/, "biceps-curl"],
+  [/martwy|deadlift|\brdl\b/, "rdl"],
+  [/przysiad|squat/, "squats"],
+  [/wioslowanie|\brow(ing)?\b/, "seated-row"],
+  [/podciaganie|pull ?-?up|chin ?-?up/, "pull-up"],
+  [/pompk|push ?-?up/, "push-ups"],
+  [/wykrok|lunge/, "lunges"],
+  [/lydk|calf/, "calf-raise"],
+  [/plank|deska/, "plank"],
+  [/bieg|\brun/, "running"],
+  [/marsz|spacer|\bwalk/, "walking"]
+];
+export function animByName(name) {
+  const n = plain(name);
+  return n ? NAME_ANIM.find(([re]) => re.test(n))?.[1] || null : null;
+}
+
 export function animationFor(ex) {
   const lib = ex?.exId ? EXERCISES[ex.exId] : findExercise(ex?.name);
   if (lib) return { anim: lib.anim, generic: false, lib };
-  return { anim: MUSCLE_ANIM[ex?.muscle] || "squats", generic: true, lib: null };
+  return { anim: animByName(ex?.name) || MUSCLE_ANIM[ex?.muscle] || "squats", generic: true, lib: null };
 }
 
 export const MUSCLES = ["Klatka piersiowa", "Plecy", "Nogi", "Barki", "Biceps", "Triceps", "Brzuch", "Pośladki", "Cardio", "Inne"];

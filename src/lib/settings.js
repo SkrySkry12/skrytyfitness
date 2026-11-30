@@ -1,3 +1,4 @@
+import { isKnownTheme } from "./themes.js";
 import { DEFAULT_TZ, minutesNowIn, timeToMinutes } from "./dates.js";
 
 export const DEFAULT_MEALS = [
@@ -41,14 +42,14 @@ export function mergeSettings(saved = {}, username) {
     const v = Number(saved?.[key]);
     out[key] = saved?.[key] != null && saved[key] !== "" && Number.isFinite(v) && v > 0 ? v : base[key];
   }
-  out.theme = saved?.theme === "pink" || saved?.theme === "blue" ? saved.theme : base.theme;
+  out.theme = isKnownTheme(saved?.theme) ? saved.theme : base.theme;
   out.timezone = saved?.timezone || base.timezone;
   out.meals = Array.isArray(saved?.meals) && saved.meals.length ? saved.meals : base.meals;
   return out;
 }
 
 /** True when the user has never saved anything (fresh account) – triggers onboarding. */
-export const needsOnboarding = saved => !saved || Object.keys(saved).length === 0;
+export const needsOnboarding = saved => !saved || Object.keys(saved).filter(k => k !== "theme").length === 0; // theme may be pre-assigned by an admin
 
 /** Meal label matching the current hour: the latest enabled meal whose time has passed (or the first one). */
 export function defaultMealLabel(settings) {

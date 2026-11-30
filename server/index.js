@@ -94,6 +94,14 @@ function shiftDate(iso, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+// Themes — keep in sync with src/lib/themes.js (blue/pink free, rest premium).
+const THEME_IDS = ["blue", "pink", "green", "red", "purple", "orange", "teal", "gold", "graphite"];
+const FREE_THEMES = new Set(["blue", "pink"]);
+async function themeAccess(userId) {
+  const r = await pool.query("SELECT role, premium_themes FROM users WHERE id=$1", [userId]);
+  return r.rows[0]?.role === "admin" || Boolean(r.rows[0]?.premium_themes);
+}
+
 async function getSettings(userId) {
   const result = await pool.query("SELECT settings FROM user_settings WHERE user_id=$1", [userId]);
   return result.rows[0]?.settings || {};
@@ -102,10 +110,10 @@ async function getSettings(userId) {
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/me", h(async (req, res) => {
   if (!req.session.userId) return res.json({ authenticated: false, username: null, registration: true });
-  const r = await pool.query("SELECT username, role, email, email_verified, pending_email, avatar, display_name FROM users WHERE id=$1", [req.session.userId]);
+  const r = await pool.query("SELECT username, role, email, email_verified, pending_email, avatar, display_name, premium_themes FROM users WHERE id=$1", [req.session.userId]);
   if (!r.rowCount) return res.json({ authenticated: false, username: null, registration: true });
   const u = r.rows[0];
-  res.json({ authenticated: true, username: u.username, role: u.role || "user", email: u.email || null, email_verified: !!u.email_verified, pending_email: u.pending_email || null, avatar: u.avatar || null, display_name: u.display_name || null });
+  res.json({ authenticated: true, username: u.username, role: u.role || "user", email: u.email || null, email_verified: !!u.email_verified, pending_email: u.pending_email || null, avatar: u.avatar || null, display_name: u.display_name || null, premium_themes: !!u.premium_themes });
 }));
 
 const registerLimiter = rateLimit({
@@ -182,7 +190,8 @@ app.get("/api/auth/verify", h(async (req, res) => {
 // ---------- admin ----------
 app.get("/api/admin/users", adminOnly, h(async (_req, res) => {
   const { rows } = await pool.query(`
-    SELECT u.id, u.username, u.email, u.email_verified, u.pending_email, u.role, u.created_at,
+    SELECT u.id, u.username, u.email, u.email_verified, u.pending_email, u.role, u.created_at, u.premium_themes,
+      (SELECT s.settings->>'theme' FROM user_settings s WHERE s.user_id=u.id) AS theme,
       COUNT(e.id) FILTER (WHERE e.kind='workout')::int AS workouts,
       COUNT(e.id)::int AS entries,
       MAX(e.entry_date) AS last_entry
@@ -257,6 +266,24 @@ app.delete("/api/plans/:id", auth, validId, h(async (req, res) => {
   const r = await pool.query("DELETE FROM user_plans WHERE id=$1 AND user_id=$2", [req.entryId, req.session.userId]);
   if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono planu." });
   res.json({ ok: true });
+}));
+
+// ---------- admin: themes of a given user ----------
+app.patch("/api/admin/users/:id/theme", adminOnly, validId, h(async (req, res) => {
+  const parsed = z.object({ premium_themes: z.boolean().optional(), theme: z.enum(THEME_IDS).optional() }).safeParse(req.body);
+  if (!parsed.success || (parsed.data.premium_themes == null && !parsed.data.theme)) return res.status(400).json({ error: "Nieprawidłowe dane motywu." });
+  const u = await pool.query(
+    "UPDATE users SET premium_themes=COALESCE($1, premium_themes) WHERE id=$2 RETURNING id, premium_themes",
+    [parsed.data.premium_themes ?? null, req.entryId]);
+  if (!u.rowCount) return res.status(404).json({ error: "Nie znaleziono użytkownika." });
+  if (parsed.data.theme) {
+    await pool.query(
+      `INSERT INTO user_settings(user_id,settings) VALUES($1, jsonb_build_object('theme', $2::text))
+       ON CONFLICT(user_id) DO UPDATE SET settings = user_settings.settings || jsonb_build_object('theme', $2::text), updated_at=NOW()`,
+      [req.entryId, parsed.data.theme]);
+  }
+  const s = await pool.query("SELECT settings->>'theme' AS theme FROM user_settings WHERE user_id=$1", [req.entryId]);
+  res.json({ id: req.entryId, premium_themes: u.rows[0].premium_themes, theme: s.rows[0]?.theme || null });
 }));
 
 // ---------- admin: plans of a given user ----------
@@ -478,7 +505,7 @@ const settingsSchema = z.object({
   carbsTarget: optNum(0, 2000),
   fatTarget: optNum(0, 1000),
   waterTargetMl: optNum(0, 20000),
-  theme: z.enum(["blue", "pink"]).optional().nullable(),
+  theme: z.enum(THEME_IDS).optional().nullable(),
   timezone: z.string().max(64).optional().nullable(),
   remindersEnabled: z.boolean().optional(),
   meals: z.array(z.object({
@@ -509,6 +536,11 @@ app.put("/api/settings", auth, h(async (req, res) => {
   if (settings.timezone) {
     try { new Intl.DateTimeFormat("en-GB", { timeZone: settings.timezone }); }
     catch { return res.status(400).json({ error: "Nieznana strefa czasowa." }); }
+  }
+  // Premium theme without access → fall back to blue (unless it is the theme already saved, e.g. assigned by admin).
+  if (settings.theme && !FREE_THEMES.has(settings.theme) && !(await themeAccess(req.session.userId))) {
+    const current = (await getSettings(req.session.userId)).theme;
+    if (settings.theme !== current) settings.theme = "blue";
   }
   await pool.query(
     "INSERT INTO user_settings(user_id,settings) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET settings=EXCLUDED.settings, updated_at=NOW()",
