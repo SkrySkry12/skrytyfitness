@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { CheckCircle, MailCheck, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { Spinner } from "../components/Spinner.jsx";
@@ -23,6 +23,25 @@ export function Admin() {
       const r = await api(`/api/admin/users/${u.id}`, { method: "PATCH", body: JSON.stringify({ role }) });
       setUsers(list => list.map(x => (x.id === u.id ? { ...x, ...r } : x)));
       toast(`${u.username}: rola ${role === "admin" ? "administrator" : "użytkownik"}`);
+    } catch (err) { reportError(err); }
+    finally { setBusyId(null); }
+  };
+
+  const resend = async u => {
+    setBusyId(u.id);
+    try {
+      const r = await api(`/api/admin/users/${u.id}/resend-verification`, { method: "POST" });
+      toast(r.noSmtp ? "Brak konfiguracji SMTP — nie wysłano." : `Wysłano link do ${u.username}`, { type: r.noSmtp ? "info" : "success" });
+    } catch (err) { reportError(err); }
+    finally { setBusyId(null); }
+  };
+
+  const markVerified = async u => {
+    setBusyId(u.id);
+    try {
+      const r = await api(`/api/admin/users/${u.id}`, { method: "PATCH", body: JSON.stringify({ email_verified: true }) });
+      setUsers(list => list.map(x => (x.id === u.id ? { ...x, ...r, email_verified: true } : x)));
+      toast(`${u.username}: e-mail potwierdzony`);
     } catch (err) { reportError(err); }
     finally { setBusyId(null); }
   };
@@ -62,7 +81,7 @@ export function Admin() {
                   return (
                     <tr key={u.id}>
                       <td><b>{u.username}</b>{self && <small className="muted"> (Ty)</small>}<br /><small className="muted">od {fmtDate(u.created_at)}</small></td>
-                      <td>{u.email || <span className="muted">—</span>}{u.email && <><br /><small className={u.email_verified ? "good" : "muted"}>{u.email_verified ? "✓ potwierdzony" : "niepotwierdzony"}</small></>}</td>
+                      <td>{u.email || <span className="muted">—</span>}{u.email && <><br /><small className={u.email_verified ? "good" : "muted"}>{u.email_verified ? "✓ potwierdzony" : "niepotwierdzony"}</small></>}{u.pending_email && <><br /><small className="muted">oczekuje: {u.pending_email}</small></>}</td>
                       <td>{u.workouts}</td>
                       <td>{u.entries}</td>
                       <td>{fmtDate(u.last_entry)}</td>
@@ -72,7 +91,9 @@ export function Admin() {
                           <option value="admin">admin</option>
                         </select>
                       </td>
-                      <td>
+                      <td className="admin-actions">
+                        {(u.email || u.pending_email) && (!u.email_verified || u.pending_email) && <button type="button" className="icon-btn" aria-label={`Wyślij link weryfikacyjny: ${u.username}`} title="Wyślij link weryfikacyjny" disabled={busyId === u.id} onClick={() => resend(u)}><MailCheck size={16} /></button>}
+                        {u.email && !u.email_verified && <button type="button" className="icon-btn" aria-label={`Oznacz e-mail jako potwierdzony: ${u.username}`} title="Oznacz jako potwierdzony" disabled={busyId === u.id} onClick={() => markVerified(u)}><CheckCircle size={16} /></button>}
                         {!self && <button type="button" className="icon-btn danger" aria-label={`Usuń ${u.username}`} disabled={busyId === u.id} onClick={() => remove(u)}><Trash2 size={16} /></button>}
                       </td>
                     </tr>

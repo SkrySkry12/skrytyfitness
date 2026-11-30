@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Activity, BarChart3, Dumbbell, Home, LogIn, LogOut, Menu, Settings as SettingsIcon, ShieldCheck, TrendingUp, Trophy, UserPlus, Utensils } from "lucide-react";
+import { Activity, BarChart3, Dumbbell, Home, LogIn, LogOut, Menu, Settings as SettingsIcon, Share2, ShieldCheck, TrendingUp, Trophy, UserPlus, Utensils } from "lucide-react";
 import "./style.css";
 import { AppContext } from "./context.js";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
@@ -15,6 +15,7 @@ import { Journey } from "./pages/Journey.jsx";
 import { Reports } from "./pages/Reports.jsx";
 import { Settings } from "./pages/Settings.jsx";
 import { Admin } from "./pages/Admin.jsx";
+import { ShareCodes } from "./pages/ShareCodes.jsx";
 import { api, ApiError, OfflineError, enqueueEntry, flushQueue, onUnauthorized, readQueue, writeQueue } from "./lib/api.js";
 import { todayIn } from "./lib/dates.js";
 import { fmtKg } from "./lib/format.js";
@@ -30,10 +31,11 @@ const PAGES = {
   journey: { label: "Drzewko", icon: Trophy, Component: Journey },
   reports: { label: "Raporty", icon: BarChart3, Component: Reports },
   settings: { label: "Ustawienia", icon: SettingsIcon, Component: Settings },
+  shares: { label: "Moje kody", icon: Share2, Component: ShareCodes },
   admin: { label: "Admin", icon: ShieldCheck, Component: Admin, adminOnly: true }
 };
 const MAIN_NAV = ["dashboard", "training", "food", "progress"];
-const MORE_NAV = ["journey", "reports", "settings"];
+const MORE_NAV = ["journey", "reports", "shares", "settings"];
 const THEME_COLORS = { blue: "#0a0f1e", pink: "#0f0a0d" };
 const OFFLINE_MSG = "Brak połączenia — zmiany zostaną zsynchronizowane po powrocie online";
 
@@ -149,6 +151,8 @@ function Login({ onLoggedIn }) {
   );
 }
 
+const userFromMe = me => ({ username: me.username, role: me.role || "user", email: me.email || null, email_verified: !!me.email_verified, pending_email: me.pending_email || null, avatar: me.avatar || null, display_name: me.display_name || null });
+
 function App() {
   const toast = useToast();
   const [booting, setBooting] = useState(true);
@@ -173,6 +177,11 @@ function App() {
 
   const refreshStats = useCallback(() => { api("/api/stats").then(setServerStats).catch(() => {}); }, []);
 
+  const refreshUser = useCallback(async () => {
+    const me = await api("/api/me");
+    if (me.authenticated) setUser(userFromMe(me));
+  }, []);
+
   const loadAll = useCallback(async () => {
     const me = await api("/api/me");
     if (!me.authenticated) { setUser(null); return; }
@@ -189,7 +198,7 @@ function App() {
     setEntries(sortEntries([...queuedAsEntries(), ...byId.values()]));
     setRawSettings(saved.settings || {});
     setServerStats(st);
-    setUser({ username: me.username, role: me.role || "user" });
+    setUser(userFromMe(me));
   }, []);
 
   useEffect(() => {
@@ -294,7 +303,7 @@ function App() {
     toast("Wylogowano", { type: "info" });
   }, [toast]);
 
-  const ctx = { user, settings, saveSettings, entries, stats, today, tz, createEntry, updateEntry, deleteEntry, navigate, reportError, logout };
+  const ctx = { user, refreshUser, settings, saveSettings, entries, stats, today, tz, createEntry, updateEntry, deleteEntry, navigate, reportError, logout };
 
   if (booting) return <div className="boot"><div className="brand-mark"><Activity size={28} /></div><b>SKR<span className="accent-text">FITNESS</span></b><Spinner size={22} /></div>;
   if (!user) return <Login onLoggedIn={() => loadAll().catch(reportError)} />;

@@ -102,9 +102,10 @@ async function getSettings(userId) {
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/me", h(async (req, res) => {
   if (!req.session.userId) return res.json({ authenticated: false, username: null, registration: true });
-  const r = await pool.query("SELECT username, role FROM users WHERE id=$1", [req.session.userId]);
+  const r = await pool.query("SELECT username, role, email, email_verified, pending_email, avatar, display_name FROM users WHERE id=$1", [req.session.userId]);
   if (!r.rowCount) return res.json({ authenticated: false, username: null, registration: true });
-  res.json({ authenticated: true, username: r.rows[0].username, role: r.rows[0].role || "user" });
+  const u = r.rows[0];
+  res.json({ authenticated: true, username: u.username, role: u.role || "user", email: u.email || null, email_verified: !!u.email_verified, pending_email: u.pending_email || null, avatar: u.avatar || null, display_name: u.display_name || null });
 }));
 
 const registerLimiter = rateLimit({
@@ -163,8 +164,17 @@ app.post("/api/auth/register", registerLimiter, h(async (req, res) => {
 app.get("/api/auth/verify", h(async (req, res) => {
   const token = String(req.query.token || "");
   const wantsJson = req.query.format === "json" || (req.get("accept") || "").includes("application/json");
-  const ok = /^[a-f0-9]{64}$/.test(token) && (await pool.query(
-    "UPDATE users SET email_verified=TRUE, verification_token=NULL WHERE verification_token=$1 RETURNING id", [token])).rowCount > 0;
+  let ok = false;
+  if (/^[a-f0-9]{64}$/.test(token)) {
+    try {
+      // Registration confirms the current e-mail; an e-mail change moves pending_email into email.
+      ok = (await pool.query(
+        "UPDATE users SET email=COALESCE(pending_email, email), pending_email=NULL, email_verified=TRUE, verification_token=NULL WHERE verification_token=$1 RETURNING id", [token])).rowCount > 0;
+    } catch (error) {
+      if (error.code !== "23505") throw error; // address taken by someone else in the meantime
+      await pool.query("UPDATE users SET pending_email=NULL, verification_token=NULL WHERE verification_token=$1", [token]);
+    }
+  }
   if (wantsJson) return res.status(ok ? 200 : 400).json(ok ? { ok: true } : { error: "Link jest nieprawidłowy lub został już użyty." });
   res.redirect(ok ? "/?verified=1" : "/?verified=0");
 }));
@@ -172,7 +182,7 @@ app.get("/api/auth/verify", h(async (req, res) => {
 // ---------- admin ----------
 app.get("/api/admin/users", adminOnly, h(async (_req, res) => {
   const { rows } = await pool.query(`
-    SELECT u.id, u.username, u.email, u.email_verified, u.role, u.created_at,
+    SELECT u.id, u.username, u.email, u.email_verified, u.pending_email, u.role, u.created_at,
       COUNT(e.id) FILTER (WHERE e.kind='workout')::int AS workouts,
       COUNT(e.id)::int AS entries,
       MAX(e.entry_date) AS last_entry
@@ -192,6 +202,24 @@ app.patch("/api/admin/users/:id", adminOnly, validId, h(async (req, res) => {
   res.json(r.rows[0]);
 }));
 
+app.post("/api/admin/users/:id/resend-verification", adminOnly, validId, h(async (req, res) => {
+  const r = await pool.query("SELECT username, email, pending_email FROM users WHERE id=$1", [req.entryId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono użytkownika." });
+  const u = r.rows[0];
+  const to = u.pending_email || u.email;
+  if (!to) return res.status(400).json({ error: "Użytkownik nie ma adresu e-mail." });
+  if (!smtpConfigured()) return res.json({ ok: true, noSmtp: true });
+  const token = crypto.randomBytes(32).toString("hex"); // /api/auth/verify expects 64 hex chars
+  await pool.query("UPDATE users SET verification_token=$1 WHERE id=$2", [token, req.entryId]);
+  try {
+    await sendVerificationEmail({ to, username: u.username, link: `${publicUrl(req)}/api/auth/verify?token=${token}` });
+  } catch (error) {
+    console.error(`[SMTP] admin: nie wysłano linku (user ${req.entryId}): ${error.message}`);
+    return res.status(502).json({ error: "Nie udało się wysłać maila weryfikacyjnego." });
+  }
+  res.json({ ok: true });
+}));
+
 app.delete("/api/admin/users/:id", adminOnly, validId, h(async (req, res) => {
   if (req.entryId === req.session.userId) return res.status(400).json({ error: "Nie możesz usunąć własnego konta." });
   const r = await pool.query("DELETE FROM users WHERE id=$1", [req.entryId]);
@@ -202,7 +230,7 @@ app.delete("/api/admin/users/:id", adminOnly, validId, h(async (req, res) => {
 // ---------- user workout plans ----------
 const planSchema = z.object({
   name: z.string().trim().min(1).max(20),
-  short: z.string().trim().min(1).max(4),
+  short: z.string().trim().regex(/^[\p{L}\p{N}]{1,3}$/u),
   items: z.array(z.object({
     exId: z.string().max(60).optional().nullable(),
     name: z.string().trim().min(1).max(120),
@@ -231,6 +259,98 @@ app.delete("/api/plans/:id", auth, validId, h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- share codes ----------
+const SHARE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I to avoid confusion
+const newShareCode = () => Array.from(crypto.randomBytes(6), b => SHARE_ALPHABET[b % SHARE_ALPHABET.length]).join("");
+const shareLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false,
+  message: { error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." }
+});
+const shareCodeParam = req => String(req.params.code || "").trim().toUpperCase();
+
+app.post("/api/share", auth, h(async (req, res) => {
+  const parsed = z.object({
+    type: z.enum(["workout", "plan"]),
+    payload: z.record(z.any()),
+    uses_left: z.coerce.number().int().min(1).max(999).optional().nullable(),
+    label: z.string().trim().max(100).optional().nullable()
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Nieprawidłowe dane do udostępnienia." });
+  const { type, payload, label } = parsed.data;
+  if (type === "plan" && !planSchema.safeParse(payload).success) return res.status(400).json({ error: "Nieprawidłowy plan." });
+  if (type === "workout" && !Array.isArray(payload.exercises)) return res.status(400).json({ error: "Trening nie zawiera ćwiczeń." });
+  if (JSON.stringify(payload).length > 60000) return res.status(413).json({ error: "Za dużo danych do udostępnienia." });
+  const usesLeft = parsed.data.uses_left ?? 1;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const { rows } = await pool.query(
+        "INSERT INTO share_codes(code,creator_id,type,payload,uses_left,label) VALUES($1,$2,$3,$4,$5,$6) RETURNING id, code",
+        [newShareCode(), req.session.userId, type, JSON.stringify(payload), usesLeft, label || null]);
+      return res.status(201).json(rows[0]);
+    } catch (error) {
+      if (error.code !== "23505") throw error; // code collision → try again
+    }
+  }
+  res.status(500).json({ error: "Nie udało się wygenerować kodu. Spróbuj ponownie." });
+}));
+
+app.get("/api/share", auth, h(async (req, res) => {
+  const { rows } = await pool.query(
+    "SELECT id, code, type, label, uses_left, uses_total, created_at FROM share_codes WHERE creator_id=$1 ORDER BY id DESC", [req.session.userId]);
+  res.json(rows);
+}));
+
+app.get("/api/share/:code", shareLimiter, h(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT s.type, s.payload, s.label, s.uses_left, COALESCE(u.display_name, u.username) AS creator
+     FROM share_codes s LEFT JOIN users u ON u.id=s.creator_id WHERE s.code=$1`, [shareCodeParam(req)]);
+  if (!rows.length) return res.status(404).json({ error: "Nie znaleziono takiego kodu." });
+  if (rows[0].uses_left === 0) return res.status(410).json({ error: "Kod już wyczerpany." });
+  res.json(rows[0]);
+}));
+
+app.post("/api/share/:code/redeem", auth, shareLimiter, h(async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query("SELECT id, type, payload, uses_left FROM share_codes WHERE code=$1 FOR UPDATE", [shareCodeParam(req)]);
+    if (!rows.length) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Nie znaleziono takiego kodu." }); }
+    const s = rows[0];
+    if (s.uses_left !== null && s.uses_left <= 0) { await client.query("ROLLBACK"); return res.status(410).json({ error: "Kod już wyczerpany." }); }
+    const upd = await client.query(
+      "UPDATE share_codes SET uses_left = CASE WHEN uses_left IS NULL THEN NULL ELSE uses_left - 1 END, uses_total = uses_total + 1 WHERE id=$1 RETURNING uses_left",
+      [s.id]);
+    await client.query("COMMIT");
+    res.json({ type: s.type, payload: s.payload, uses_left: upd.rows[0].uses_left });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally { client.release(); }
+}));
+
+app.delete("/api/share/:id", auth, validId, h(async (req, res) => {
+  const r = await pool.query("DELETE FROM share_codes WHERE id=$1 AND creator_id=$2", [req.entryId, req.session.userId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono kodu." });
+  res.json({ ok: true });
+}));
+
+// ---------- profile ----------
+app.patch("/api/profile", auth, h(async (req, res) => {
+  const parsed = z.object({
+    display_name: z.string().trim().max(50).optional().nullable(),
+    avatar: z.string().max(120000).refine(v => v === "" || v.startsWith("data:image/"), "avatar").optional().nullable()
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Nazwa może mieć maks. 50 znaków, a zdjęcie musi być obrazem." });
+  const sets = [], vals = [];
+  if (parsed.data.display_name !== undefined) { vals.push(parsed.data.display_name || null); sets.push(`display_name=$${vals.length}`); }
+  if (parsed.data.avatar !== undefined) { vals.push(parsed.data.avatar || null); sets.push(`avatar=$${vals.length}`); }
+  if (!sets.length) return res.status(400).json({ error: "Brak zmian." });
+  vals.push(req.session.userId);
+  const { rows } = await pool.query(`UPDATE users SET ${sets.join(", ")} WHERE id=$${vals.length} RETURNING avatar, display_name`, vals);
+  if (!rows.length) return res.status(401).json({ error: "Zaloguj się ponownie." });
+  res.json(rows[0]);
+}));
+
 app.post("/api/login", loginLimiter, h(async (req, res) => {
   const parsed = z.object({ username: z.string().trim().min(1).max(80), password: z.string().min(1).max(200) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Podaj login i hasło." });
@@ -257,6 +377,42 @@ app.post("/api/logout", h(async (req, res) => {
   await new Promise(resolve => req.session.destroy(() => resolve()));
   res.clearCookie("connect.sid", { path: "/" });
   res.json({ ok: true });
+}));
+
+app.post("/api/change-email", auth, h(async (req, res) => {
+  const parsed = z.object({ email: z.string().trim().toLowerCase().email().max(200) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Podaj prawidłowy adres e-mail." });
+  const { email } = parsed.data;
+  const uid = req.session.userId;
+  const taken = await pool.query("SELECT 1 FROM users WHERE id<>$1 AND (LOWER(email)=$2 OR LOWER(pending_email)=$2)", [uid, email]);
+  if (taken.rowCount) return res.status(409).json({ error: "Ten e-mail jest już zarejestrowany." });
+  const cur = await pool.query("SELECT username, LOWER(email) AS email, email_verified FROM users WHERE id=$1", [uid]);
+  if (!cur.rowCount) return res.status(401).json({ error: "Zaloguj się ponownie." });
+  const me = cur.rows[0];
+  if (me.email === email && me.email_verified) {
+    await pool.query("UPDATE users SET pending_email=NULL WHERE id=$1", [uid]);
+    return res.json({ ok: true, verified: true, email, message: "To już Twój potwierdzony e-mail." });
+  }
+  if (!smtpConfigured()) {
+    try {
+      await pool.query("UPDATE users SET email=$1, email_verified=TRUE, pending_email=NULL, verification_token=NULL WHERE id=$2", [email, uid]);
+    } catch (error) {
+      if (error.code === "23505") return res.status(409).json({ error: "Ten e-mail jest już zarejestrowany." });
+      throw error;
+    }
+    return res.json({ ok: true, verified: true, email, message: "E-mail zapisany." });
+  }
+  // With SMTP: keep the current e-mail/verification state until the new address is confirmed.
+  const token = crypto.randomBytes(32).toString("hex");
+  await pool.query("UPDATE users SET pending_email=$1, verification_token=$2 WHERE id=$3", [email, token, uid]);
+  try {
+    await sendVerificationEmail({ to: email, username: me.username, link: `${publicUrl(req)}/api/auth/verify?token=${token}` });
+  } catch (error) {
+    console.error(`[SMTP] nie wysłano maila zmiany e-mail (user ${uid}): ${error.message}`);
+    await pool.query("UPDATE users SET pending_email=NULL WHERE id=$1", [uid]);
+    return res.status(502).json({ error: "Nie udało się wysłać maila potwierdzającego. Spróbuj ponownie później." });
+  }
+  res.json({ ok: true, verified: false, pending_email: email, message: `Wysłaliśmy link potwierdzający na ${email}.` });
 }));
 
 app.post("/api/change-password", auth, h(async (req, res) => {

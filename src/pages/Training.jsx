@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Copy, Minus, Pencil, PlayCircle, Plus, Shuffle, Trash2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Download, Minus, Pencil, PlayCircle, Plus, Share2, Shuffle, Trash2 } from "lucide-react";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { BottomSheet } from "../components/BottomSheet.jsx";
@@ -7,6 +7,7 @@ import { RestTimer } from "../components/RestTimer.jsx";
 import { Spinner } from "../components/Spinner.jsx";
 import { ExerciseDemo } from "../exercises-animations.jsx";
 import { PlanBuilder } from "../components/PlanBuilder.jsx";
+import { RedeemCodeSheet, ShareCodeSheet } from "../components/ShareSheet.jsx";
 import { api } from "../lib/api.js";
 import { PLANS, EXERCISES, MUSCLES, CARDIO_EXERCISES, CARDIO_ICONS, exerciseLabel, exerciseKey, findExercise, alternativesFor, animationFor, parseScheme, isCardio, isTimed, cardioSummary } from "../lib/exercises.js";
 import { dayKey, formatLong, formatDayMonth, shiftMonth } from "../lib/dates.js";
@@ -82,6 +83,8 @@ export function Training() {
   const [swaps, setSwaps] = useState({}); // { [plan]: { [planExId]: alternativeExId } } — "Alternatywa" button
   const [userPlans, setUserPlans] = useState([]); // custom plans from /api/plans
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [share, setShare] = useState(null); // { type, payload, label, title }
+  const [redeemType, setRedeemType] = useState(null); // "workout" | "plan"
 
   useEffect(() => { api("/api/plans").then(setUserPlans).catch(() => {}); }, []);
   // Built-in plans + user plans (key "U<id>"); user plan items: [exId | null, scheme, name, muscle].
@@ -199,6 +202,48 @@ export function Training() {
     setEditingId(entry.id); setSets(loaded); setDirty(false);
   };
 
+  // Workout from a share code → pre-fill sets (built-in plan if known, otherwise extra exercises on the current plan).
+  const loadSharedWorkout = payload => {
+    const p = PLANS[payload?.plan] ? payload.plan : plan;
+    const baseKeys = new Set(allPlans[p].items.map(([planId, , ownName]) => (planId ? planId : exerciseKey({ name: ownName }))));
+    const loaded = {};
+    const loadedCardio = [];
+    const extras = [];
+    for (const ex of payload?.exercises || []) {
+      if (!ex?.name) continue;
+      if (isCardio(ex)) {
+        const lib = (ex.exId && EXERCISES[ex.exId]) || findExercise(ex.name);
+        const item = cardioItem(lib?.cardio ? lib : null, ex.name);
+        if (!loadedCardio.some(c => c.key === item.key)) loadedCardio.push(item);
+        loaded[item.key] = [toCardioForm(ex.sets?.[0])];
+        continue;
+      }
+      const rows = (ex.sets || []).map(s => ({ kg: showNum(s.kg), reps: String(s.reps ?? ""), done: false }));
+      const key = exerciseKey(ex);
+      if (baseKeys.has(key)) { loaded[key] = rows; continue; }
+      const name = (ex.exId && EXERCISES[ex.exId]?.name) || ex.name;
+      extras.push({ name, muscle: ex.muscle || EXERCISES[ex.exId]?.muscle || "Inne", scheme: `${Math.max(1, rows.length)} × ${rows[0]?.reps || 10}` });
+      loaded[exerciseKey({ name })] = rows;
+    }
+    setSwaps(cur => ({ ...cur, [p]: {} }));
+    setCustomExercises(cur => {
+      const list = [...(cur[p] || [])];
+      for (const e of extras) if (!list.some(c => c.name === e.name)) list.push(e);
+      return { ...cur, [p]: list };
+    });
+    setCardio(loadedCardio); setPlan(p); setEditingId(null); setSets(loaded); setDirty(true);
+    toast("Trening załadowany! Teraz wybierz datę i zapisz.");
+  };
+
+  const importPlan = async payload => {
+    const created = await api("/api/plans", { method: "POST", body: JSON.stringify({ name: payload.name, short: payload.short, items: payload.items }) });
+    setUserPlans(cur => [...cur, created]);
+    toast("Plan dodany!");
+    if (!dirty && !editingId) setPlan("U" + created.id);
+  };
+
+  const sharePlan = p => setShare({ type: "plan", payload: { name: p.name, short: p.short, items: p.items }, label: `Plan ${p.name}`, title: "Udostępnij plan" });
+
   // User plans arrive after the auto-loaded workout → switch to its custom plan once it is known.
   useEffect(() => {
     const saved = editingEntry?.data?.plan;
@@ -234,7 +279,7 @@ export function Training() {
       const created = await api("/api/plans", { method: "POST", body: JSON.stringify(data) });
       setUserPlans(cur => [...cur, created]);
       setBuilderOpen(false);
-      toast(`Zapisano plan „${created.name}”`);
+      toast(`Zapisano plan „${created.name}”`, { action: { label: "Udostępnij plan", onClick: () => sharePlan(created) } });
       const key = "U" + created.id;
       if (!dirty && !editingId) setPlan(key);
     } catch (err) { reportError(err); }
@@ -437,8 +482,13 @@ export function Training() {
           {Object.entries(allPlans).map(([k, p]) => <button key={k} type="button" className={(plan === k ? "active" : "") + (p.userPlanId ? " user-plan" : "")} onClick={() => changePlan(k)} title={p.name}>{p.short}</button>)}
           <button type="button" className="add-plan" aria-label="Stwórz własny plan" title="Stwórz własny plan" onClick={() => setBuilderOpen(true)}><Plus size={18} /></button>
         </div>
+        <div className="row gap share-actions">
+          <button type="button" className="secondary small" onClick={() => setRedeemType("workout")}><Download size={14} /> Użyj kodu treningu</button>
+          <button type="button" className="secondary small" onClick={() => setRedeemType("plan")}><Download size={14} /> Importuj plan z kodu</button>
+        </div>
         <div className="row gap plan-name-row">
           <h3 className="plan-name grow">{currentPlan.name}</h3>
+          {currentPlan.userPlanId && <button type="button" className="icon-btn" aria-label={`Udostępnij plan ${currentPlan.name}`} title="Udostępnij plan" onClick={() => { const up = userPlans.find(x => x.id === currentPlan.userPlanId); if (up) sharePlan(up); }}><Share2 size={16} /></button>}
           {currentPlan.userPlanId && <button type="button" className="icon-btn danger" aria-label={`Usuń plan ${currentPlan.name}`} onClick={removeUserPlan}><Trash2 size={16} /></button>}
         </div>
         <p className="muted small-text">{currentPlan.focus}</p>
@@ -595,6 +645,7 @@ export function Training() {
             {!entry.data?.exercises?.length && <p className="muted">Zapisano trening bez szczegółowych wyników.</p>}
             <div className="row gap">
               <button type="button" className="secondary small" onClick={() => { if (!dirty || window.confirm(CONFIRM_LOSE)) loadEntry(entry); }}><Pencil size={14} /> Edytuj</button>
+              <button type="button" className="secondary small" aria-label="Udostępnij ten trening" title="Udostępnij ten trening" onClick={() => setShare({ type: "workout", payload: entry.data, label: `Trening ${dayKey(entry)}`, title: "Udostępnij ten trening" })}><Share2 size={14} /> Udostępnij</button>
               <button type="button" className="danger-btn small" onClick={() => removeWorkout(entry)}><Trash2 size={14} /> Usuń</button>
             </div>
           </article>
@@ -641,6 +692,10 @@ export function Training() {
       <BottomSheet open={builderOpen} onClose={() => setBuilderOpen(false)} title="Własny plan treningowy">
         {builderOpen && <PlanBuilder onCancel={() => setBuilderOpen(false)} onSave={saveUserPlan} />}
       </BottomSheet>
+      <ShareCodeSheet open={Boolean(share)} onClose={() => setShare(null)} {...(share || {})} />
+      <RedeemCodeSheet open={Boolean(redeemType)} onClose={() => setRedeemType(null)} expectType={redeemType}
+        title={redeemType === "plan" ? "Importuj plan z kodu" : "Użyj kodu treningu"}
+        onRedeemed={redeemType === "plan" ? importPlan : loadSharedWorkout} />
 
       {restKey && <RestTimer startKey={restKey} onClose={() => setRestKey(null)} />}
     </div>

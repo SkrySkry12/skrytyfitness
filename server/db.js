@@ -63,6 +63,8 @@ export async function initDb() {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_token VARCHAR(128);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'user';
+    -- 2.5.1: e-mail change awaiting confirmation
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_email TEXT;
     CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_idx ON users (LOWER(email)) WHERE email IS NOT NULL;
     -- 2.5.0: user-defined workout plans
     CREATE TABLE IF NOT EXISTS user_plans (
@@ -72,5 +74,20 @@ export async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS user_plans_user_idx ON user_plans(user_id);
+    -- 2.6.0: share codes + profile
+    CREATE TABLE IF NOT EXISTS share_codes (
+      id SERIAL PRIMARY KEY,
+      code VARCHAR(8) UNIQUE NOT NULL,
+      creator_id INT REFERENCES users(id) ON DELETE CASCADE,
+      type VARCHAR(10) NOT NULL CHECK (type IN ('workout','plan')),
+      payload JSONB NOT NULL,
+      uses_left INT,
+      uses_total INT NOT NULL DEFAULT 0,
+      label TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS share_codes_creator_idx ON share_codes(creator_id);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(50);
   `);
 }

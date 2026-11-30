@@ -265,7 +265,7 @@ export function cardioSummary(set) {
 
 // Training plans (same structure as before, now referencing library ids).
 export const PLANS = {
-  A: { short: "A", name: "FBW A — Poniedziałek", focus: "Całe ciało + stabilizacja", items: [
+  A: { short: "A", name: "Full Body A — Poniedziałek", focus: "Full Body · Całe ciało", items: [
     ["chest-press", "3 × 10–12"], ["lat-pulldown", "3 × 10–12"], ["leg-press", "3 × 12"], ["seated-leg-curl", "3 × 12"],
     ["biceps-curl", "2 × 12"], ["triceps-pushdown", "2 × 12"], ["glute-bridge", "2 × 12"]] },
   B: { short: "B", name: "FBW B — Środa", focus: "Całe ciało + brzuch", items: [
