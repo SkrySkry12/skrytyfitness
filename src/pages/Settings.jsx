@@ -176,8 +176,9 @@ export function Settings() {
                 className={"theme-option" + (draft.theme === t.id ? " active" : "") + (allowed ? "" : " locked")}
                 style={draft.theme === t.id ? { borderColor: t.a1 } : undefined}
                 onClick={() => allowed ? patch({ theme: t.id }) : toast("Ten motyw jest w pakiecie Premium — poproś administratora o odblokowanie.", { type: "info" })}>
-                <span className="theme-swatch" style={{ background: `linear-gradient(135deg, ${t.a1}, ${t.a2})` }} /> {t.label}
-                {draft.theme === t.id ? <Check size={16} className="theme-check" /> : t.premium && <span className="premium-tag">{!allowed && <Lock size={12} />} Premium</span>}
+                <span className="theme-swatch" style={{ background: `linear-gradient(135deg, ${t.a1}, ${t.a2})` }} />
+                <span className="theme-option-label">{t.label}</span>
+                {draft.theme === t.id ? <Check size={15} className="theme-check" /> : t.premium && <span className="premium-tag">{!allowed && <Lock size={11} />}P</span>}
               </button>
             );
           })}

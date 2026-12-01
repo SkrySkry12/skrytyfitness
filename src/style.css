@@ -695,14 +695,19 @@ body.has-rest-timer .toast-stack { bottom: calc(146px + var(--safe-bottom)); }
 .ai-result { white-space: pre-wrap; background: var(--accent-glow); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 12px; padding: 14px; font-size: var(--fs-sm); animation: fadeIn .3s ease; }
 
 /* ---------- settings ---------- */
-.theme-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.theme-option { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; border-radius: 12px; border: 2px solid var(--border); background: var(--surface-2); font-weight: 700; color: var(--text); }
+.theme-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.theme-option {
+  display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 12px;
+  border-radius: 12px; border: 2px solid var(--border); background: var(--surface-2);
+  font-weight: 600; color: var(--text); position: relative; text-align: left; font-size: var(--fs-sm);
+  overflow: hidden; white-space: nowrap;
+}
 .theme-option.active { border-color: var(--accent); }
-.theme-swatch { width: 24px; height: 24px; border-radius: 50%; flex: none; }
-.theme-option { position: relative; text-align: left; font-size: var(--fs-sm); }
-.theme-option.locked { opacity: .55; }
-.theme-option .premium-tag { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-xs); font-weight: 700; color: #fbbf24; }
-.theme-option .theme-check { margin-left: auto; }
+.theme-option.locked { opacity: .6; }
+.theme-swatch { width: 20px; height: 20px; border-radius: 50%; flex: none; }
+.theme-option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.theme-option .premium-tag { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 10px; font-weight: 700; color: #fbbf24; padding: 2px 5px; border-radius: 6px; background: rgba(251,191,36,.12); }
+.theme-option .theme-check { flex: none; color: var(--accent); }
 .theme-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
 .theme-swatches .theme-option { min-height: 44px; padding: 0 10px; }
 .meal-settings { display: flex; flex-direction: column; gap: 4px; }
