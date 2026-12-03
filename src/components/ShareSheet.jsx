@@ -64,7 +64,8 @@ export function RedeemCodeSheet({ open, onClose, expectType, title, onRedeemed }
     try {
       const info = await api(`/api/share/${c}`);
       if (info.type !== expectType) {
-        toast(expectType === "plan" ? "To kod treningu, nie planu." : "To kod planu, nie treningu.", { type: "error" });
+        const names = { plan: "planu", workout: "treningu", meal: "posiłku" };
+        toast(info.type === "meal" ? "To kod posiłku — użyj go w Dieta → Dodaj → „Masz kod posiłku?”." : `To kod ${names[info.type] || "innego typu"}, nie ${names[expectType] || "tego typu"}.`, { type: "error" });
         return;
       }
       const r = await api(`/api/share/${c}/redeem`, { method: "POST" });

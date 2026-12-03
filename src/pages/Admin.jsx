@@ -98,7 +98,7 @@ export function Admin() {
                   <small className="admin-user-stats muted">Treningi: {u.workouts} · Wpisy: {u.entries} · Ostatnio: {fmtDate(u.last_entry)}</small>
                   <div className="admin-card-actions">
                     <button type="button" className="icon-btn" aria-label={`Plany: ${u.username}`} title="Plany" onClick={() => setPlansFor(u)}><ClipboardList size={18} /></button>
-                    <button type="button" className="icon-btn" aria-label={`Motyw: ${u.username}`} title={`Motyw${u.premium_themes ? " · Premium" : ""}`} onClick={() => setThemeFor(u)}><Palette size={18} /></button>
+                    <button type="button" className="icon-btn" aria-label={`Motyw: ${u.username}`} title={`Premium i motyw${u.premium_themes || u.premium_food_share ? " · Premium" : ""}`} onClick={() => setThemeFor(u)}><Palette size={18} /></button>
                     {(u.email || u.pending_email) && (!u.email_verified || u.pending_email) && <button type="button" className="icon-btn" aria-label={`Wyślij link weryfikacyjny: ${u.username}`} title="Wyślij link weryfikacyjny" disabled={busyId === u.id} onClick={() => resend(u)}><MailCheck size={18} /></button>}
                     {u.email && !u.email_verified && <button type="button" className="icon-btn" aria-label={`Oznacz e-mail jako potwierdzony: ${u.username}`} title="Oznacz jako potwierdzony" disabled={busyId === u.id} onClick={() => markVerified(u)}><CheckCircle size={18} /></button>}
                     {!self && <button type="button" className="icon-btn danger" aria-label={`Usuń ${u.username}`} title="Usuń konto" disabled={busyId === u.id} onClick={() => remove(u)}><Trash2 size={18} /></button>}
@@ -111,7 +111,7 @@ export function Admin() {
       </section>
       <AdminUserPlans target={plansFor} onClose={() => setPlansFor(null)} />
       <AdminUserTheme target={themeFor} onClose={() => setThemeFor(null)}
-        onChange={next => { setThemeFor(next); setUsers(list => list.map(x => (x.id === next.id ? { ...x, premium_themes: next.premium_themes, theme: next.theme } : x))); }} />
+        onChange={next => { setThemeFor(next); setUsers(list => list.map(x => (x.id === next.id ? { ...x, premium_themes: next.premium_themes, premium_food_share: next.premium_food_share, theme: next.theme } : x))); }} />
     </div>
   );
 }

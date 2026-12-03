@@ -29,7 +29,7 @@ export function ShareCodes() {
       <div className="page-intro">
         <p className="eyebrow">UDOSTĘPNIANIE</p>
         <h1>Moje kody</h1>
-        <p className="muted">Kody treningów i planów, które udostępniasz znajomym.</p>
+        <p className="muted">Kody treningów, planów i posiłków, które udostępniasz znajomym.</p>
       </div>
       <section className="card">
         <div className="card-head">
@@ -45,7 +45,7 @@ export function ShareCodes() {
               return (
                 <article className={"share-item" + (c.uses_left === 0 ? " used-up" : "")} key={c.id}>
                   <div className="grow">
-                    <span className="pill">{c.type === "plan" ? "Plan" : "Trening"}</span>
+                    <span className="pill">{c.type === "plan" ? "Plan" : c.type === "meal" ? "Posiłek" : "Trening"}</span>
                     <b className="share-item-code">{c.code}</b>
                     <small className="muted">{c.label || "—"} · użycia {c.uses_total} / {limit} · {new Date(c.created_at).toLocaleDateString("pl-PL")}{c.uses_left === 0 ? " · wyczerpany" : ""}</small>
                   </div>

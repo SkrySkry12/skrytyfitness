@@ -154,7 +154,7 @@ function Login({ onLoggedIn }) {
   );
 }
 
-const userFromMe = me => ({ username: me.username, role: me.role || "user", email: me.email || null, email_verified: !!me.email_verified, pending_email: me.pending_email || null, avatar: me.avatar || null, display_name: me.display_name || null, premium_themes: !!me.premium_themes });
+const userFromMe = me => ({ username: me.username, role: me.role || "user", email: me.email || null, email_verified: !!me.email_verified, pending_email: me.pending_email || null, avatar: me.avatar || null, display_name: me.display_name || null, premium_themes: !!me.premium_themes, premium_food_share: !!me.premium_food_share });
 
 function App() {
   const toast = useToast();

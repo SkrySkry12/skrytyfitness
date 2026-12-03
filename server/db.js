@@ -91,6 +91,7 @@ export async function initDb() {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(50);
     -- 2.7.0: premium themes
     ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_themes BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_food_share BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE TABLE IF NOT EXISTS supplements (
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,

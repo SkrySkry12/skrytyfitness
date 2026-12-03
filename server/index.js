@@ -110,10 +110,10 @@ async function getSettings(userId) {
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/me", h(async (req, res) => {
   if (!req.session.userId) return res.json({ authenticated: false, username: null, registration: true });
-  const r = await pool.query("SELECT username, role, email, email_verified, pending_email, avatar, display_name, premium_themes FROM users WHERE id=$1", [req.session.userId]);
+  const r = await pool.query("SELECT username, role, email, email_verified, pending_email, avatar, display_name, premium_themes, premium_food_share FROM users WHERE id=$1", [req.session.userId]);
   if (!r.rowCount) return res.json({ authenticated: false, username: null, registration: true });
   const u = r.rows[0];
-  res.json({ authenticated: true, username: u.username, role: u.role || "user", email: u.email || null, email_verified: !!u.email_verified, pending_email: u.pending_email || null, avatar: u.avatar || null, display_name: u.display_name || null, premium_themes: !!u.premium_themes });
+  res.json({ authenticated: true, username: u.username, role: u.role || "user", email: u.email || null, email_verified: !!u.email_verified, pending_email: u.pending_email || null, avatar: u.avatar || null, display_name: u.display_name || null, premium_themes: !!u.premium_themes, premium_food_share: u.role === "admin" || !!u.premium_food_share });
 }));
 
 const registerLimiter = rateLimit({
@@ -190,7 +190,7 @@ app.get("/api/auth/verify", h(async (req, res) => {
 // ---------- admin ----------
 app.get("/api/admin/users", adminOnly, h(async (_req, res) => {
   const { rows } = await pool.query(`
-    SELECT u.id, u.username, u.email, u.email_verified, u.pending_email, u.role, u.created_at, u.premium_themes,
+    SELECT u.id, u.username, u.email, u.email_verified, u.pending_email, u.role, u.created_at, u.premium_themes, u.premium_food_share,
       (SELECT s.settings->>'theme' FROM user_settings s WHERE s.user_id=u.id) AS theme,
       COUNT(e.id) FILTER (WHERE e.kind='workout')::int AS workouts,
       COUNT(e.id)::int AS entries,
@@ -270,11 +270,11 @@ app.delete("/api/plans/:id", auth, validId, h(async (req, res) => {
 
 // ---------- admin: themes of a given user ----------
 app.patch("/api/admin/users/:id/theme", adminOnly, validId, h(async (req, res) => {
-  const parsed = z.object({ premium_themes: z.boolean().optional(), theme: z.enum(THEME_IDS).optional() }).safeParse(req.body);
-  if (!parsed.success || (parsed.data.premium_themes == null && !parsed.data.theme)) return res.status(400).json({ error: "Nieprawidłowe dane motywu." });
+  const parsed = z.object({ premium_themes: z.boolean().optional(), premium_food_share: z.boolean().optional(), theme: z.enum(THEME_IDS).optional() }).safeParse(req.body);
+  if (!parsed.success || (parsed.data.premium_themes == null && parsed.data.premium_food_share == null && !parsed.data.theme)) return res.status(400).json({ error: "Nieprawidłowe dane." });
   const u = await pool.query(
-    "UPDATE users SET premium_themes=COALESCE($1, premium_themes) WHERE id=$2 RETURNING id, premium_themes",
-    [parsed.data.premium_themes ?? null, req.entryId]);
+    "UPDATE users SET premium_themes=COALESCE($1, premium_themes), premium_food_share=COALESCE($3, premium_food_share) WHERE id=$2 RETURNING id, premium_themes, premium_food_share",
+    [parsed.data.premium_themes ?? null, req.entryId, parsed.data.premium_food_share ?? null]);
   if (!u.rowCount) return res.status(404).json({ error: "Nie znaleziono użytkownika." });
   if (parsed.data.theme) {
     await pool.query(
@@ -283,7 +283,7 @@ app.patch("/api/admin/users/:id/theme", adminOnly, validId, h(async (req, res) =
       [req.entryId, parsed.data.theme]);
   }
   const s = await pool.query("SELECT settings->>'theme' AS theme FROM user_settings WHERE user_id=$1", [req.entryId]);
-  res.json({ id: req.entryId, premium_themes: u.rows[0].premium_themes, theme: s.rows[0]?.theme || null });
+  res.json({ id: req.entryId, premium_themes: u.rows[0].premium_themes, premium_food_share: u.rows[0].premium_food_share, theme: s.rows[0]?.theme || null });
 }));
 
 // ---------- admin: plans of a given user ----------
@@ -339,9 +339,14 @@ const shareLimiter = rateLimit({
 });
 const shareCodeParam = req => String(req.params.code || "").trim().toUpperCase();
 
+const mealNum = z.coerce.number().min(0).max(100000);
+const mealShareSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  items: z.array(z.object({ name: z.string().trim().min(1).max(160), grams: mealNum.optional().default(0), kcal: mealNum, protein: mealNum.optional().default(0), carbs: mealNum.optional().default(0), fat: mealNum.optional().default(0) })).min(1).max(50)
+});
 app.post("/api/share", auth, h(async (req, res) => {
   const parsed = z.object({
-    type: z.enum(["workout", "plan"]),
+    type: z.enum(["workout", "plan", "meal"]),
     payload: z.record(z.any()),
     uses_left: z.coerce.number().int().min(1).max(999).optional().nullable(),
     label: z.string().trim().max(100).optional().nullable()
@@ -350,6 +355,11 @@ app.post("/api/share", auth, h(async (req, res) => {
   const { type, payload, label } = parsed.data;
   if (type === "plan" && !planSchema.safeParse(payload).success) return res.status(400).json({ error: "Nieprawidłowy plan." });
   if (type === "workout" && !Array.isArray(payload.exercises)) return res.status(400).json({ error: "Trening nie zawiera ćwiczeń." });
+  if (type === "meal") {
+    const access = await pool.query("SELECT role, premium_food_share FROM users WHERE id=$1", [req.session.userId]);
+    if (!(access.rows[0]?.role === "admin" || access.rows[0]?.premium_food_share)) return res.status(403).json({ error: "Udostępnianie posiłków to funkcja Premium — poproś admina." });
+    if (!mealShareSchema.safeParse(payload).success) return res.status(400).json({ error: "Nieprawidłowy posiłek (1–50 pozycji)." });
+  }
   if (JSON.stringify(payload).length > 60000) return res.status(413).json({ error: "Za dużo danych do udostępnienia." });
   const usesLeft = parsed.data.uses_left ?? 1;
   for (let attempt = 0; attempt < 10; attempt++) {

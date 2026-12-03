@@ -966,3 +966,29 @@ body.has-rest-timer .toast-stack { bottom: calc(146px + var(--safe-bottom)); }
 .take-btn.taken { color: var(--accent); }
 .take-pill { cursor: pointer; border: none; background: none; color: inherit; font: inherit; }
 .take-pill.taken { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+
+/* v2.10 — dziennik w kartach posiłków, edycja, kody posiłków */
+.meal-card { border: 1px solid var(--border); border-radius: var(--radius-sm, 14px); background: var(--surface-2); overflow: hidden; animation: fadeIn .2s ease; }
+.meal-card + .meal-card { margin-top: 12px; }
+.meal-card-head { display: flex; align-items: center; gap: 4px; padding: 10px 6px 10px 14px; }
+.meal-card .meal-card-head { border-bottom: 1px solid var(--border); }
+.meal-card-head .grow { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.meal-card-head b { font-size: 16px; color: var(--text); }
+.meal-card-head small { font-size: var(--fs-xs); color: var(--text-2); }
+.meal-card-head small strong { color: var(--accent); }
+.meal-share-btn.locked { opacity: .55; }
+.meal-card-items { display: flex; flex-direction: column; }
+.meal-row { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.meal-row + .meal-row { border-top: 1px solid var(--border); }
+.meal-row.pending { opacity: .6; }
+.meal-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 6px 10px 14px; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.meal-row-top { display: flex; align-items: baseline; gap: 10px; }
+.meal-row-top b { flex: 1; min-width: 0; font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meal-row-top strong { white-space: nowrap; font-size: var(--fs-sm); }
+.meal-row-top strong small { color: var(--text-2); font-weight: 500; }
+.meal-row-macros { font-size: var(--fs-xs); color: var(--text-2); }
+.lib-form .meal-card-items { border: 1px solid var(--border); border-radius: 12px; }
+.meal-code-card { padding-top: 10px; padding-bottom: 10px; }
+.meal-code-row { display: flex; align-items: center; gap: 10px; }
+.meal-code-row input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: .12em; }
+.danger-text { color: var(--danger, #ff5d6c); }

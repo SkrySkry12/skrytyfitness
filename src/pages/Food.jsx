@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Bell, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ChefHat, Clock3, History, Keyboard, ListChecks, Package, PenLine, Pencil, Plus, ScanBarcode, Search, Sparkles, Star, Trash2, Utensils, X } from "lucide-react";
+import { Bell, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ChefHat, Clock3, History, Keyboard, ListChecks, Lock, Package, PenLine, Pencil, Share2, Ticket, Plus, ScanBarcode, Search, Sparkles, Star, Trash2, Utensils, X } from "lucide-react";
 import { BottomSheet } from "../components/BottomSheet.jsx";
+import { ShareCodeSheet } from "../components/ShareSheet.jsx";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { Spinner } from "../components/Spinner.jsx";
@@ -46,7 +47,7 @@ function useNow(ms = 30000) {
 }
 
 export function Food() {
-  const { entries, settings, today, createEntry, deleteEntry, reportError, navigate } = useApp();
+  const { user, entries, settings, today, createEntry, updateEntry, deleteEntry, reportError, navigate } = useApp();
   const toast = useToast();
   const clock = useNow();
   const [day, setDay] = useState(today);
@@ -88,6 +89,13 @@ export function Food() {
   const [recipeForm, setRecipeForm] = useState(emptyRecipe);
   const [recipeEdit, setRecipeEdit] = useState(null);
   const [libBusy, setLibBusy] = useState(false);
+  const [mealShare, setMealShare] = useState(null);
+  const [mealCode, setMealCode] = useState("");
+  const [mealCodeBusy, setMealCodeBusy] = useState(false);
+  const [mealPreview, setMealPreview] = useState(null); // { code, payload, creator }
+  const [editing, setEditing] = useState(null); // { entry, form, base }
+  const [editBusy, setEditBusy] = useState(false);
+  const canShareMeal = user?.role === "admin" || Boolean(user?.premium_food_share);
 
   const loadLibrary = useCallback(() => {
     api("/api/user-foods").then(r => setUserFoods(r.foods || [])).catch(err => reportError(err, { silent: true }));
@@ -330,6 +338,78 @@ export function Food() {
     if (!window.confirm(`Usunąć przepis „${r.name}”?`)) return;
     try { await api("/api/recipes/" + r.id, { method: "DELETE" }); setRecipes(l => l.filter(x => x.id !== r.id)); toast(`Usunięto: ${r.name}`, { type: "info" }); }
     catch (err) { reportError(err); }
+  };
+
+  const shareMeal = (mealName, list) => {
+    if (!canShareMeal) { toast("Udostępnianie posiłków to funkcja Premium — poproś admina.", { type: "info" }); return; }
+    const items = list.filter(e => !e.pending).slice(0, 50).map(e => ({
+      name: String(e.data?.name || "Produkt").slice(0, 160), grams: num(e.data?.grams), kcal: num(e.data?.kcal),
+      protein: num(e.data?.protein), carbs: num(e.data?.carbs), fat: num(e.data?.fat)
+    }));
+    if (!items.length) { toast("Poczekaj na synchronizację wpisów.", { type: "info" }); return; }
+    setMealShare({ type: "meal", payload: { name: mealName, items }, label: `${mealName} · ${relativeDayLabel(day, today)}`, title: `Udostępnij: ${mealName}` });
+  };
+
+  const checkMealCode = async e => {
+    e.preventDefault();
+    const c = mealCode.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6,8}$/.test(c)) { toast("Kod ma 6 znaków (litery i cyfry).", { type: "error" }); return; }
+    setMealCodeBusy(true);
+    try {
+      const info = await api(`/api/share/${c}`);
+      if (info.type !== "meal") { toast(info.type === "plan" ? "To kod planu — użyj go w zakładce Trening." : "To kod treningu — użyj go w zakładce Trening.", { type: "error" }); return; }
+      setMealPreview({ code: c, payload: info.payload, creator: info.creator });
+    } catch (err) { toast(err.message, { type: "error" }); }
+    finally { setMealCodeBusy(false); }
+  };
+  const redeemMeal = async () => {
+    if (!mealPreview) return;
+    setMealCodeBusy(true);
+    try {
+      const r = await api(`/api/share/${mealPreview.code}/redeem`, { method: "POST" });
+      const items = Array.isArray(r.payload?.items) ? r.payload.items : [];
+      for (const it of items) {
+        await createEntry("food", { name: it.name, grams: num(it.grams), kcal: num(it.kcal), protein: num(it.protein), carbs: num(it.carbs), fat: num(it.fat), meal }, day);
+      }
+      toast(`Dodano ${pl(items.length, "pozycję", "pozycje", "pozycji")} do: ${meal}`, { type: "success" });
+      setMealPreview(null); setMealCode(""); setTab("log");
+    } catch (err) { toast(err.message, { type: "error" }); }
+    finally { setMealCodeBusy(false); }
+  };
+
+  const openEdit = entry => {
+    const d = entry.data || {};
+    const g = num(d.grams);
+    setEditing({
+      entry,
+      base: g > 0 ? { grams: g, kcal: num(d.kcal), protein: num(d.protein), carbs: num(d.carbs), fat: num(d.fat) } : null,
+      form: { name: d.name || "", grams: String(d.grams ?? ""), kcal: String(d.kcal ?? ""), protein: String(d.protein ?? ""), carbs: String(d.carbs ?? ""), fat: String(d.fat ?? ""), meal: d.meal || meal }
+    });
+  };
+  const setEdit = patch => setEditing(ed => ed && ({ ...ed, form: { ...ed.form, ...patch } }));
+  const editGrams = value => setEditing(ed => {
+    if (!ed) return ed;
+    const g = num(value);
+    if (!ed.base || !(g > 0)) return { ...ed, form: { ...ed.form, grams: value } };
+    const f = g / ed.base.grams;
+    return { ...ed, form: { ...ed.form, grams: value, kcal: String(Math.round(ed.base.kcal * f)), protein: String(round1(ed.base.protein * f)), carbs: String(round1(ed.base.carbs * f)), fat: String(round1(ed.base.fat * f)) } };
+  });
+  const saveEdit = async e => {
+    e.preventDefault();
+    if (!editing) return;
+    const { entry, form: f } = editing;
+    if (entry.pending) { toast("Ten wpis czeka na synchronizację — edytuj go po powrocie online.", { type: "info" }); return; }
+    if (!f.name.trim() || f.kcal === "") { toast("Podaj nazwę i kalorie.", { type: "error" }); return; }
+    setEditBusy(true);
+    try {
+      await updateEntry(entry.id, {
+        date: dayKey(entry),
+        data: { ...entry.data, name: f.name.trim(), grams: num(f.grams), kcal: num(f.kcal), protein: num(f.protein), carbs: num(f.carbs), fat: num(f.fat), meal: f.meal }
+      });
+      toast(`Zapisano: ${f.name.trim()}`, { type: "success" });
+      setEditing(null);
+    } catch (err) { reportError(err); }
+    finally { setEditBusy(false); }
   };
 
   const removeFood = async entry => {
@@ -600,6 +680,14 @@ export function Food() {
         </form>
       </section>
 
+      <section className="card meal-code-card">
+        <form className="meal-code-row" onSubmit={checkMealCode}>
+          <Ticket size={18} className="muted" />
+          <input value={mealCode} maxLength={8} autoCapitalize="characters" autoComplete="off" placeholder="Masz kod posiłku?" aria-label="Kod posiłku" onChange={e => setMealCode(e.target.value.toUpperCase())} />
+          <button type="submit" className="secondary small" disabled={mealCodeBusy || mealCode.trim().length < 6}>{mealCodeBusy && !mealPreview ? <Spinner /> : "Sprawdź"}</button>
+        </form>
+      </section>
+
       <MealIdea day={day} meal={meal} />
       </>}
 
@@ -610,16 +698,30 @@ export function Food() {
           <div className="empty"><span aria-hidden="true">🥗</span><b>Jeszcze nic tu nie ma</b><p className="muted">Dodaj pierwszy produkt, a podsumowanie dnia zaktualizuje się automatycznie.</p><button type="button" className="primary" onClick={() => setTab("add")}><Plus size={16} /> Dodaj posiłek</button></div>
         ) : groups.filter(m => dayFood.some(e => e.data?.meal === m)).map(m => {
           const list = dayFood.filter(e => e.data?.meal === m);
+          const sum = k => list.reduce((s, e) => s + num(e.data?.[k]), 0);
           return (
-            <div className="meal-group" key={m}>
-              <div className="meal-group-title"><b>{m}</b><span>{Math.round(list.reduce((s, e) => s + num(e.data?.kcal), 0))} kcal</span></div>
-              {list.map(e => (
-                <div className={"food-item" + (e.pending ? " pending" : "")} key={e.id}>
-                  <div className="food-item-info"><b>{e.data?.name}</b><small>{num(e.data?.grams)} g · B {round1(e.data?.protein)} · W {round1(e.data?.carbs)} · T {round1(e.data?.fat)}</small></div>
-                  <strong>{Math.round(num(e.data?.kcal))}<small> kcal</small></strong>
-                  <button type="button" className="icon-btn danger" aria-label={`Usuń ${e.data?.name}`} onClick={() => removeFood(e)}><X size={16} /></button>
+            <div className="meal-card" key={m}>
+              <div className="meal-card-head">
+                <div className="grow">
+                  <b>{MEAL_CHOICES.find(([l]) => l === m)?.[1] || "🍽️"} {m}</b>
+                  <small><strong>{Math.round(sum("kcal"))} kcal</strong> · B {Math.round(sum("protein"))} · W {Math.round(sum("carbs"))} · T {Math.round(sum("fat"))}</small>
                 </div>
-              ))}
+                <button type="button" className={"icon-btn meal-share-btn" + (canShareMeal ? "" : " locked")} aria-label={`Udostępnij ${m}`} title={canShareMeal ? "Udostępnij kodem" : "Funkcja Premium"} onClick={() => shareMeal(m, list)}>
+                  {canShareMeal ? <Share2 size={17} /> : <Lock size={16} />}
+                </button>
+                <button type="button" className="icon-btn" aria-label={`Dodaj do: ${m}`} title="Dodaj produkt" onClick={() => { setMeal(m); setTab("add"); }}><Plus size={18} /></button>
+              </div>
+              <div className="meal-card-items">
+                {list.map(e => (
+                  <div className={"meal-row" + (e.pending ? " pending" : "")} key={e.id}>
+                    <button type="button" className="meal-row-main" onClick={() => openEdit(e)} aria-label={`Edytuj ${e.data?.name}`}>
+                      <span className="meal-row-top"><b>{e.data?.name}</b><strong>{Math.round(num(e.data?.kcal))}<small> kcal</small></strong></span>
+                      <small className="meal-row-macros">{num(e.data?.grams) > 0 ? `${num(e.data?.grams)} g · ` : ""}B {round1(e.data?.protein)} · W {round1(e.data?.carbs)} · T {round1(e.data?.fat)}</small>
+                    </button>
+                    <button type="button" className="icon-btn" aria-label={`Edytuj ${e.data?.name}`} onClick={() => openEdit(e)}><Pencil size={15} /></button>
+                  </div>
+                ))}
+              </div>
             </div>
           );
         })}
@@ -691,6 +793,54 @@ export function Food() {
           )}
         </section>
       )}
+
+      <ShareCodeSheet open={Boolean(mealShare)} onClose={() => setMealShare(null)} {...(mealShare || {})} />
+
+      <BottomSheet open={Boolean(mealPreview)} onClose={() => setMealPreview(null)} title="Posiłek z kodu">
+        {mealPreview && (() => {
+          const items = Array.isArray(mealPreview.payload?.items) ? mealPreview.payload.items : [];
+          const total = items.reduce((s, i) => s + num(i.kcal), 0);
+          return (
+            <div className="lib-form">
+              <div className="meal-card-head"><div className="grow"><b>{mealPreview.payload?.name || "Posiłek"}</b><small className="muted">{mealPreview.creator ? `od ${mealPreview.creator} · ` : ""}{pl(items.length, "pozycja", "pozycje", "pozycji")} · <strong>{Math.round(total)} kcal</strong></small></div></div>
+              <div className="meal-card-items">
+                {items.map((i, k) => (
+                  <div className="meal-row" key={k}><div className="meal-row-main"><span className="meal-row-top"><b>{i.name}</b><strong>{Math.round(num(i.kcal))}<small> kcal</small></strong></span><small className="meal-row-macros">{num(i.grams) > 0 ? `${num(i.grams)} g · ` : ""}B {round1(i.protein)} · W {round1(i.carbs)} · T {round1(i.fat)}</small></div></div>
+                ))}
+              </div>
+              <span className="field-label">Dodaj do posiłku ({relativeDayLabel(day, today)}):</span>
+              <div className="meal-picker">
+                {MEAL_CHOICES.map(([label, icon]) => (
+                  <button type="button" key={label} className={"meal-chip" + (meal === label ? " active" : "")} onClick={() => setMeal(label)}><span aria-hidden="true">{icon}</span> {label}</button>
+                ))}
+              </div>
+              <button type="button" className="primary full" disabled={mealCodeBusy || !items.length} onClick={redeemMeal}>{mealCodeBusy ? <Spinner /> : <Plus size={16} />} Dodaj do dziennika · {meal}</button>
+            </div>
+          );
+        })()}
+      </BottomSheet>
+
+      <BottomSheet open={Boolean(editing)} onClose={() => setEditing(null)} title="Edytuj wpis">
+        {editing && (
+          <form className="lib-form" onSubmit={saveEdit}>
+            <label className="field"><span>Nazwa</span><input required value={editing.form.name} onChange={e => setEdit({ name: e.target.value })} maxLength={160} /></label>
+            <label className="field"><span>Ilość <small>(g / ml){editing.base ? " — makro przeliczy się samo" : ""}</small></span><input type="text" inputMode="decimal" value={editing.form.grams} onChange={e => editGrams(e.target.value)} /></label>
+            <div className="form-grid four">
+              {[["kcal", "Kcal", ""], ["protein", "Białko", "macro-protein"], ["carbs", "Węgle", "macro-carbs"], ["fat", "Tłuszcz", "macro-fat"]].map(([k, label, cls]) => (
+                <label className={"field " + cls} key={k}><span>{label}</span><input type="text" inputMode="decimal" required={k === "kcal"} value={editing.form[k]} onChange={e => setEdit({ [k]: e.target.value })} /></label>
+              ))}
+            </div>
+            <span className="field-label">Posiłek</span>
+            <div className="meal-picker">
+              {[...new Set([...MEAL_CHOICES.map(([l]) => l), editing.form.meal].filter(Boolean))].map(label => (
+                <button type="button" key={label} className={"meal-chip" + (editing.form.meal === label ? " active" : "")} onClick={() => setEdit({ meal: label })}><span aria-hidden="true">{MEAL_CHOICES.find(([l]) => l === label)?.[1] || "🍽️"}</span> {label}</button>
+              ))}
+            </div>
+            <button type="submit" className="primary full" disabled={editBusy}>{editBusy ? <Spinner /> : "Zapisz zmiany"}</button>
+            <button type="button" className="secondary full danger-text" disabled={editBusy} onClick={() => { const en = editing.entry; setEditing(null); removeFood(en); }}><Trash2 size={16} /> Usuń wpis</button>
+          </form>
+        )}
+      </BottomSheet>
 
       <BottomSheet open={productSheet} onClose={() => setProductSheet(false)} title="Nowy własny produkt">
         <form onSubmit={saveProduct} className="lib-form">
