@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Activity, BarChart3, Dumbbell, Home, LogIn, LogOut, Menu, Settings as SettingsIcon, Share2, ShieldCheck, TrendingUp, Trophy, UserPlus, Utensils } from "lucide-react";
+import { Activity, BarChart3, Pill, Dumbbell, Home, LogIn, LogOut, Menu, Settings as SettingsIcon, Share2, ShieldCheck, TrendingUp, Trophy, UserPlus, Utensils } from "lucide-react";
 import "./style.css";
 import { AppContext } from "./context.js";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
@@ -17,6 +17,7 @@ import { Settings } from "./pages/Settings.jsx";
 import { Admin } from "./pages/Admin.jsx";
 import { THEME_IDS, themeById } from "./lib/themes.js";
 import { ShareCodes } from "./pages/ShareCodes.jsx";
+import { Supplements } from "./pages/Supplements.jsx";
 import { api, ApiError, OfflineError, enqueueEntry, flushQueue, onUnauthorized, readQueue, writeQueue } from "./lib/api.js";
 import { todayIn } from "./lib/dates.js";
 import { fmtKg } from "./lib/format.js";
@@ -32,11 +33,12 @@ const PAGES = {
   journey: { label: "Drzewko", icon: Trophy, Component: Journey },
   reports: { label: "Raporty", icon: BarChart3, Component: Reports },
   settings: { label: "Ustawienia", icon: SettingsIcon, Component: Settings },
+  supplements: { label: "Suplementy", icon: Pill, Component: Supplements },
   shares: { label: "Moje kody", icon: Share2, Component: ShareCodes },
   admin: { label: "Admin", icon: ShieldCheck, Component: Admin, adminOnly: true }
 };
 const MAIN_NAV = ["dashboard", "training", "food", "progress"];
-const MORE_NAV = ["journey", "reports", "shares", "settings"];
+const MORE_NAV = ["supplements", "journey", "reports", "shares", "settings"];
 
 const OFFLINE_MSG = "Brak połączenia — zmiany zostaną zsynchronizowane po powrocie online";
 

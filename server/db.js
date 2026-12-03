@@ -91,5 +91,49 @@ export async function initDb() {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(50);
     -- 2.7.0: premium themes
     ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_themes BOOLEAN NOT NULL DEFAULT FALSE;
+    CREATE TABLE IF NOT EXISTS supplements (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      dose TEXT,
+      unit TEXT DEFAULT 'g',
+      reminder_times TEXT[],
+      notes TEXT,
+      active BOOLEAN DEFAULT TRUE,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS supplements_user_idx ON supplements(user_id);
+    CREATE TABLE IF NOT EXISTS supplement_reminders_sent (
+      supplement_id INTEGER NOT NULL REFERENCES supplements(id) ON DELETE CASCADE,
+      reminder_date DATE NOT NULL,
+      reminder_time TEXT NOT NULL,
+      PRIMARY KEY (supplement_id, reminder_date, reminder_time)
+    );
+    CREATE TABLE IF NOT EXISTS user_foods (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      kcal_per_100g NUMERIC,
+      protein_per_100g NUMERIC,
+      carbs_per_100g NUMERIC,
+      fat_per_100g NUMERIC,
+      default_portion INTEGER DEFAULT 100,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS user_foods_user_idx ON user_foods(user_id);
+    CREATE TABLE IF NOT EXISTS recipes (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT,
+      servings INTEGER DEFAULT 1,
+      kcal_per_serving NUMERIC,
+      protein_per_serving NUMERIC,
+      carbs_per_serving NUMERIC,
+      fat_per_serving NUMERIC,
+      ingredients TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS recipes_user_idx ON recipes(user_id);
   `);
 }

@@ -868,6 +868,116 @@ app.post("/api/ai/coach", auth, aiLimiter, h(async (req, res) => {
   }
 }));
 
+// ---- Suplementy, własne produkty, przepisy ----
+const timeStr = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Godzina w formacie HH:MM");
+const supplementSchema = z.object({
+  name: z.string().trim().min(1, "Podaj nazwę suplementu").max(120),
+  dose: z.string().trim().max(60).optional().nullable(),
+  unit: z.string().trim().max(20).optional().nullable(),
+  reminder_times: z.array(timeStr).max(12).optional().default([]),
+  notes: z.string().trim().max(1000).optional().nullable(),
+  active: z.boolean().optional().default(true)
+});
+const zErr = parsed => parsed.error.issues[0]?.message || "Niepoprawne dane.";
+const uniqTimes = list => [...new Set(list || [])].sort();
+
+app.get("/api/supplements", auth, h(async (req, res) => {
+  const r = await pool.query("SELECT * FROM supplements WHERE user_id=$1 ORDER BY created_at", [req.session.userId]);
+  res.json({ supplements: r.rows });
+}));
+app.post("/api/supplements", auth, h(async (req, res) => {
+  const p = supplementSchema.safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: zErr(p) });
+  const d = p.data;
+  const r = await pool.query(
+    "INSERT INTO supplements(user_id,name,dose,unit,reminder_times,notes,active) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+    [req.session.userId, d.name, d.dose || null, d.unit || "g", uniqTimes(d.reminder_times), d.notes || null, d.active]
+  );
+  res.status(201).json({ supplement: r.rows[0] });
+}));
+app.put("/api/supplements/:id", auth, validId, h(async (req, res) => {
+  const p = supplementSchema.safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: zErr(p) });
+  const d = p.data;
+  const r = await pool.query(
+    "UPDATE supplements SET name=$3,dose=$4,unit=$5,reminder_times=$6,notes=$7,active=$8 WHERE id=$1 AND user_id=$2 RETURNING *",
+    [req.entryId, req.session.userId, d.name, d.dose || null, d.unit || "g", uniqTimes(d.reminder_times), d.notes || null, d.active]
+  );
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono suplementu." });
+  res.json({ supplement: r.rows[0] });
+}));
+app.delete("/api/supplements/:id", auth, validId, h(async (req, res) => {
+  const r = await pool.query("DELETE FROM supplements WHERE id=$1 AND user_id=$2", [req.entryId, req.session.userId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono suplementu." });
+  res.json({ ok: true });
+}));
+
+const macro = z.coerce.number().min(0).max(100000).optional().nullable();
+const userFoodSchema = z.object({
+  name: z.string().trim().min(1, "Podaj nazwę produktu").max(160),
+  kcal_per_100g: z.coerce.number().min(0, "Kalorie nie mogą być ujemne").max(1000),
+  protein_per_100g: macro, carbs_per_100g: macro, fat_per_100g: macro,
+  default_portion: z.coerce.number().int().min(1).max(5000).optional().default(100)
+});
+app.get("/api/user-foods", auth, h(async (req, res) => {
+  const r = await pool.query("SELECT * FROM user_foods WHERE user_id=$1 ORDER BY name", [req.session.userId]);
+  res.json({ foods: r.rows });
+}));
+app.post("/api/user-foods", auth, h(async (req, res) => {
+  const p = userFoodSchema.safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: zErr(p) });
+  const d = p.data;
+  const r = await pool.query(
+    "INSERT INTO user_foods(user_id,name,kcal_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,default_portion) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+    [req.session.userId, d.name, d.kcal_per_100g, d.protein_per_100g ?? 0, d.carbs_per_100g ?? 0, d.fat_per_100g ?? 0, d.default_portion]
+  );
+  res.status(201).json({ food: r.rows[0] });
+}));
+app.delete("/api/user-foods/:id", auth, validId, h(async (req, res) => {
+  const r = await pool.query("DELETE FROM user_foods WHERE id=$1 AND user_id=$2", [req.entryId, req.session.userId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono produktu." });
+  res.json({ ok: true });
+}));
+
+const recipeSchema = z.object({
+  name: z.string().trim().min(1, "Podaj nazwę przepisu").max(160),
+  description: z.string().trim().max(2000).optional().nullable(),
+  servings: z.coerce.number().int().min(1).max(100).optional().default(1),
+  kcal_per_serving: z.coerce.number().min(0).max(20000),
+  protein_per_serving: macro, carbs_per_serving: macro, fat_per_serving: macro,
+  ingredients: z.array(z.object({ name: z.string().trim().min(1).max(160), amount: z.string().trim().max(40).optional().default(""), unit: z.string().trim().max(20).optional().default("") })).max(60).optional().default([])
+});
+const recipeRow = r => { let ingredients = []; try { ingredients = JSON.parse(r.ingredients || "[]"); } catch { /* legacy text */ } return { ...r, ingredients }; };
+const recipeParams = (d) => [d.name, d.description || null, d.servings, d.kcal_per_serving, d.protein_per_serving ?? 0, d.carbs_per_serving ?? 0, d.fat_per_serving ?? 0, JSON.stringify(d.ingredients)];
+app.get("/api/recipes", auth, h(async (req, res) => {
+  const r = await pool.query("SELECT * FROM recipes WHERE user_id=$1 ORDER BY created_at DESC", [req.session.userId]);
+  res.json({ recipes: r.rows.map(recipeRow) });
+}));
+app.post("/api/recipes", auth, h(async (req, res) => {
+  const p = recipeSchema.safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: zErr(p) });
+  const r = await pool.query(
+    "INSERT INTO recipes(user_id,name,description,servings,kcal_per_serving,protein_per_serving,carbs_per_serving,fat_per_serving,ingredients) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
+    [req.session.userId, ...recipeParams(p.data)]
+  );
+  res.status(201).json({ recipe: recipeRow(r.rows[0]) });
+}));
+app.put("/api/recipes/:id", auth, validId, h(async (req, res) => {
+  const p = recipeSchema.safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: zErr(p) });
+  const r = await pool.query(
+    "UPDATE recipes SET name=$3,description=$4,servings=$5,kcal_per_serving=$6,protein_per_serving=$7,carbs_per_serving=$8,fat_per_serving=$9,ingredients=$10 WHERE id=$1 AND user_id=$2 RETURNING *",
+    [req.entryId, req.session.userId, ...recipeParams(p.data)]
+  );
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono przepisu." });
+  res.json({ recipe: recipeRow(r.rows[0]) });
+}));
+app.delete("/api/recipes/:id", auth, validId, h(async (req, res) => {
+  const r = await pool.query("DELETE FROM recipes WHERE id=$1 AND user_id=$2", [req.entryId, req.session.userId]);
+  if (!r.rowCount) return res.status(404).json({ error: "Nie znaleziono przepisu." });
+  res.json({ ok: true });
+}));
+
 // Unknown API routes return JSON 404 (instead of the SPA's index.html).
 app.use("/api", (_req, res) => res.status(404).json({ error: "Nie znaleziono zasobu API." }));
 
@@ -977,6 +1087,52 @@ async function cleanupReminderLog() {
 setInterval(sendScheduledMealReminders, 60 * 1000);
 setTimeout(sendScheduledMealReminders, 5000);
 setInterval(cleanupReminderLog, 24 * 60 * 60 * 1000);
+
+// Supplement reminders: every minute, match HH:MM in the user's timezone; claim table prevents duplicates.
+let supplementTickRunning = false;
+async function sendSupplementReminders() {
+  if (!pushConfigured || supplementTickRunning) return;
+  supplementTickRunning = true;
+  try {
+    const result = await pool.query(
+      `SELECT sp.id,sp.user_id,sp.name,sp.dose,sp.unit,sp.reminder_times,st.settings,
+              (SELECT array_agg(p.subscription) FROM push_subscriptions p WHERE p.user_id=sp.user_id) AS subscriptions
+       FROM supplements sp LEFT JOIN user_settings st ON st.user_id=sp.user_id
+       WHERE sp.active IS TRUE AND cardinality(sp.reminder_times) > 0
+         AND EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id=sp.user_id)`
+    );
+    for (const row of result.rows) {
+      const { date, minutes } = nowParts(row.settings?.timezone);
+      // 3-minute tolerance covers a skipped tick; claim table keeps it to one push per time per day.
+      const time = (row.reminder_times || []).find(t => { const diff = minutes - toMinutes(t); return diff >= 0 && diff < 3; });
+      if (!time) continue;
+      const claimed = await pool.query(
+        "INSERT INTO supplement_reminders_sent(supplement_id,reminder_date,reminder_time) VALUES($1,$2::date,$3) ON CONFLICT DO NOTHING RETURNING supplement_id",
+        [row.id, date, time]
+      );
+      if (!claimed.rowCount) continue;
+      const doseText = row.dose ? `${row.dose}${row.unit ? " " + row.unit : ""}` : "";
+      const payload = JSON.stringify({
+        type: "supplement_reminder",
+        title: `💊 Czas na: ${row.name}`,
+        body: doseText ? `${row.name} — ${doseText}` : row.name,
+        url: "/?page=supplements"
+      });
+      for (const subscription of row.subscriptions || []) {
+        try { await webpush.sendNotification(subscription, payload); }
+        catch (error) {
+          if (error.statusCode === 404 || error.statusCode === 410) {
+            await pool.query("DELETE FROM push_subscriptions WHERE endpoint=$1", [subscription.endpoint]);
+          } else console.error("Supplement push error", error.message);
+        }
+      }
+    }
+    if (new Date().getMinutes() === 0) await pool.query("DELETE FROM supplement_reminders_sent WHERE reminder_date < CURRENT_DATE - INTERVAL '3 days'");
+  } catch (error) { console.error("Supplement reminder scheduler error", error); }
+  finally { supplementTickRunning = false; }
+}
+setInterval(sendSupplementReminders, 60 * 1000);
+setTimeout(sendSupplementReminders, 8000);
 setTimeout(cleanupReminderLog, 15000);
 
 process.on("unhandledRejection", reason => console.error("[UNHANDLED REJECTION]", reason));

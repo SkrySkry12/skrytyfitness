@@ -1,4 +1,4 @@
-const CACHE = 'skr-fitness-v16';
+const CACHE = 'skr-fitness-v17';
 const CORE = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', event => {
@@ -33,6 +33,14 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let data = {};
   try { data = event.data?.json() || {}; } catch { /* plain text payload */ }
+  if (data.type === 'supplement_reminder') {
+    event.waitUntil(self.registration.showNotification(data.title || '💊 Suplement', {
+      body: data.body || 'Czas na suplement.',
+      icon: '/icon.svg', badge: '/icon.svg', tag: 'skry-supplement-' + (data.body || ''),
+      renotify: true, data: { url: data.url || '/?page=supplements' }
+    }));
+    return;
+  }
   event.waitUntil(self.registration.showNotification(data.title || 'SkrySkry Fitness', {
     body: data.body || 'Czas na zaplanowany posiłek.',
     icon: '/icon.svg', badge: '/icon.svg', tag: 'skry-meal-reminder',

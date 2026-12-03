@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Bell, CheckCircle2, ChevronLeft, ChevronRight, Clock3, History, Keyboard, PenLine, ScanBarcode, Search, Sparkles, Star, Utensils, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Bell, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ChefHat, Clock3, History, Keyboard, ListChecks, Package, PenLine, Pencil, Plus, ScanBarcode, Search, Sparkles, Star, Trash2, Utensils, X } from "lucide-react";
+import { BottomSheet } from "../components/BottomSheet.jsx";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { Spinner } from "../components/Spinner.jsx";
@@ -14,6 +15,20 @@ import { num, pl, round1 } from "../lib/format.js";
 import { MEAL_CHOICES, defaultMealLabel } from "../lib/settings.js";
 
 const emptyForm = { name: "", grams: "100", kcal: "", protein: "", carbs: "", fat: "" };
+const emptyProduct = { name: "", kcal: "", protein: "", carbs: "", fat: "", portion: "100" };
+const emptyRecipe = { name: "", description: "", servings: "1", kcal: "", protein: "", carbs: "", fat: "", ingredients: "" };
+const TABS = [["log", "Dziennik", BookOpen], ["add", "Dodaj", Plus], ["products", "Produkty", Package], ["recipes", "Przepisy", ChefHat]];
+const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l");
+const userFoodToProduct = f => ({
+  id: "uf-" + f.id, userFoodId: f.id, name: f.name, kcal: Math.round(num(f.kcal_per_100g)), protein: num(f.protein_per_100g), carbs: num(f.carbs_per_100g), fat: num(f.fat_per_100g),
+  servingGrams: num(f.default_portion) || 100, servingSize: "porcja", own: true
+});
+// Ingredients typed one per line: "200 g mąki" / "mąka 200 g" are kept as plain names (amount optional).
+const parseIngredients = text => String(text || "").split("\n").map(l => l.trim()).filter(Boolean).slice(0, 60).map(line => {
+  const m = line.match(/^([\d.,]+)\s*([a-ząćęłńóśźż.]{0,10})\s+(.+)$/i);
+  return m ? { name: m[3].slice(0, 160), amount: m[1], unit: m[2] } : { name: line.slice(0, 160), amount: "", unit: "" };
+});
+const ingredientsText = list => (list || []).map(i => [i.amount, i.unit, i.name].filter(Boolean).join(" ")).join("\n");
 const FAV_KEY = "skr-food-favorites";
 const favKey = p => p.barcode || p.id || p.name;
 const stripProduct = p => ({
@@ -64,6 +79,25 @@ export function Food() {
   const [aiResult, setAiResult] = useState(null);
   const [manualEan, setManualEan] = useState(false);
   const [aiText, setAiText] = useState("");
+  const [tab, setTab] = useState("add");
+  const [userFoods, setUserFoods] = useState([]);
+  const [recipes, setRecipes] = useState([]);
+  const [productSheet, setProductSheet] = useState(false);
+  const [productForm, setProductForm] = useState(emptyProduct);
+  const [recipeSheet, setRecipeSheet] = useState(false);
+  const [recipeForm, setRecipeForm] = useState(emptyRecipe);
+  const [recipeEdit, setRecipeEdit] = useState(null);
+  const [libBusy, setLibBusy] = useState(false);
+
+  const loadLibrary = useCallback(() => {
+    api("/api/user-foods").then(r => setUserFoods(r.foods || [])).catch(err => reportError(err, { silent: true }));
+    api("/api/recipes").then(r => setRecipes(r.recipes || [])).catch(err => reportError(err, { silent: true }));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadLibrary(); }, [loadLibrary]);
+
+  const qn = norm(query.trim());
+  const myMatches = useMemo(() => qn.length < 2 ? [] : userFoods.filter(f => norm(f.name).includes(qn)).slice(0, 8).map(userFoodToProduct), [qn, userFoods]);
+  const recipeMatches = useMemo(() => qn.length < 2 ? [] : recipes.filter(r => norm(r.name).includes(qn)).slice(0, 6), [qn, recipes]);
 
   const dayFood = useMemo(() => entries.filter(e => e.kind === "food" && dayKey(e) === day), [entries, day]);
   const totals = useMemo(() => foodTotals(dayFood), [dayFood]);
@@ -226,6 +260,78 @@ export function Food() {
     finally { setSaving(false); }
   };
 
+  const addRecipeToLog = async (recipe, servings = 1) => {
+    const s = Math.max(0.25, num(servings) || 1);
+    const data = {
+      name: recipe.name + (s !== 1 ? ` (${s} porcje)` : ""), grams: 0, recipeId: recipe.id, servings: s,
+      kcal: Math.round(num(recipe.kcal_per_serving) * s), protein: round1(num(recipe.protein_per_serving) * s),
+      carbs: round1(num(recipe.carbs_per_serving) * s), fat: round1(num(recipe.fat_per_serving) * s), meal
+    };
+    try {
+      const created = await createEntry("food", data, day);
+      toast(created?.pending ? `Zapisano offline: ${data.name}` : `Dodano: ${data.name} (${data.kcal} kcal) → ${meal}`, {
+        type: created?.pending ? "offline" : "success",
+        action: { label: "Cofnij", onClick: () => deleteEntry(created.id).catch(reportError) }
+      });
+      setQuery("");
+    } catch (err) { reportError(err); }
+  };
+
+  const openProductSheet = (name = "") => { setProductForm({ ...emptyProduct, name }); setProductSheet(true); };
+  const saveProduct = async e => {
+    e.preventDefault();
+    if (!productForm.name.trim() || productForm.kcal === "") { toast("Podaj nazwę i kalorie na 100 g.", { type: "error" }); return; }
+    setLibBusy(true);
+    try {
+      const r = await api("/api/user-foods", { method: "POST", body: JSON.stringify({
+        name: productForm.name.trim(), kcal_per_100g: num(productForm.kcal), protein_per_100g: num(productForm.protein),
+        carbs_per_100g: num(productForm.carbs), fat_per_100g: num(productForm.fat), default_portion: Math.max(1, Math.round(num(productForm.portion) || 100))
+      }) });
+      setUserFoods(l => [...l, r.food].sort((a, b) => a.name.localeCompare(b.name, "pl")));
+      setProductSheet(false);
+      toast(`Zapisano produkt: ${r.food.name}`, { type: "success" });
+      pick(userFoodToProduct(r.food));
+      setTab("add");
+    } catch (err) { reportError(err); }
+    finally { setLibBusy(false); }
+  };
+  const deleteProduct = async f => {
+    if (!window.confirm(`Usunąć produkt „${f.name}”?`)) return;
+    try { await api("/api/user-foods/" + f.id, { method: "DELETE" }); setUserFoods(l => l.filter(x => x.id !== f.id)); toast(`Usunięto: ${f.name}`, { type: "info" }); }
+    catch (err) { reportError(err); }
+  };
+
+  const openRecipeSheet = (recipe = null) => {
+    setRecipeEdit(recipe?.id || null);
+    setRecipeForm(recipe ? {
+      name: recipe.name, description: recipe.description || "", servings: String(recipe.servings || 1), kcal: String(num(recipe.kcal_per_serving)),
+      protein: String(num(recipe.protein_per_serving)), carbs: String(num(recipe.carbs_per_serving)), fat: String(num(recipe.fat_per_serving)), ingredients: ingredientsText(recipe.ingredients)
+    } : emptyRecipe);
+    setRecipeSheet(true);
+  };
+  const saveRecipe = async e => {
+    e.preventDefault();
+    if (!recipeForm.name.trim() || recipeForm.kcal === "") { toast("Podaj nazwę i kalorie na porcję.", { type: "error" }); return; }
+    setLibBusy(true);
+    try {
+      const body = JSON.stringify({
+        name: recipeForm.name.trim(), description: recipeForm.description.trim(), servings: Math.max(1, Math.round(num(recipeForm.servings) || 1)),
+        kcal_per_serving: num(recipeForm.kcal), protein_per_serving: num(recipeForm.protein), carbs_per_serving: num(recipeForm.carbs), fat_per_serving: num(recipeForm.fat),
+        ingredients: parseIngredients(recipeForm.ingredients)
+      });
+      const r = await api("/api/recipes" + (recipeEdit ? "/" + recipeEdit : ""), { method: recipeEdit ? "PUT" : "POST", body });
+      setRecipes(l => recipeEdit ? l.map(x => x.id === recipeEdit ? r.recipe : x) : [r.recipe, ...l]);
+      setRecipeSheet(false);
+      toast(`Zapisano przepis: ${r.recipe.name}`, { type: "success" });
+    } catch (err) { reportError(err); }
+    finally { setLibBusy(false); }
+  };
+  const deleteRecipe = async r => {
+    if (!window.confirm(`Usunąć przepis „${r.name}”?`)) return;
+    try { await api("/api/recipes/" + r.id, { method: "DELETE" }); setRecipes(l => l.filter(x => x.id !== r.id)); toast(`Usunięto: ${r.name}`, { type: "info" }); }
+    catch (err) { reportError(err); }
+  };
+
   const removeFood = async entry => {
     try {
       await deleteEntry(entry.id);
@@ -271,7 +377,15 @@ export function Food() {
         </div>
       </section>
 
-      {day === today && (
+      <div className="food-tabs" role="tablist" aria-label="Sekcje jedzenia">
+        {TABS.map(([id, label, Icon]) => (
+          <button type="button" role="tab" key={id} aria-selected={tab === id} className={"food-tab" + (tab === id ? " active" : "")} onClick={() => setTab(id)}>
+            <Icon size={18} /><span>{label}</span>{id === "log" && dayFood.length > 0 && <em>{dayFood.length}</em>}
+          </button>
+        ))}
+      </div>
+
+      {tab === "log" && day === today && (
         <section className="card meal-schedule">
           <div className="card-head">
             <div><p className="eyebrow">TWÓJ RYTM DNIA</p><h3>Plan posiłków</h3></div>
@@ -301,8 +415,16 @@ export function Food() {
         </section>
       )}
 
+      {tab === "add" && <>
       <section className="card">
         <div className="card-head"><div><p className="eyebrow">NOWY WPIS</p><h3>Dodaj do dziennika</h3></div></div>
+
+        <span className="field-label">Do którego posiłku?</span>
+        <div className="meal-picker">
+          {MEAL_CHOICES.map(([label, icon]) => (
+            <button type="button" key={label} className={"meal-chip" + (meal === label ? " active" : "")} onClick={() => setMeal(label)}><span aria-hidden="true">{icon}</span> {label}</button>
+          ))}
+        </div>
 
         {recent.length > 0 && (
           <div className="recent-products">
@@ -314,7 +436,7 @@ export function Food() {
         )}
 
         <div className="search-box">
-          <div className="search-title"><b><Search size={15} /> Znajdź produkt</b><span>BAZA PODSTAWOWA · OPEN FOOD FACTS</span></div>
+          <div className="search-title"><b><Search size={15} /> Znajdź produkt</b><span>MOJE · PRZEPISY · BAZA · OFF</span></div>
           <div className="search-field">
             <Search size={17} />
             <input type="text" value={query} onChange={e => setQuery(e.target.value)} placeholder="Np. skyr, banan, pierś z kurczaka…" aria-label="Szukaj produktu" enterKeyHint="search" autoComplete="off" onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
@@ -325,6 +447,7 @@ export function Food() {
             <button type="button" className="secondary" onClick={() => setScannerOpen(true)}><ScanBarcode size={18} /> Skanuj aparatem</button>
             <button type="button" className={"secondary" + (manualEan ? " active" : "")} onClick={() => setManualEan(v => !v)}><Keyboard size={18} /> Wpisz EAN</button>
           </div>
+          <button type="button" className="ghost small add-own-btn" onClick={() => openProductSheet(query.trim())}><Plus size={15} /> Dodaj własny produkt</button>
           {manualEan && (
             <form className="input-row" onSubmit={e => { e.preventDefault(); lookupBarcode(); }}>
               <input inputMode="numeric" autoFocus value={barcode} onChange={e => setBarcode(e.target.value.replace(/\D/g, "").slice(0, 14))} placeholder="Cyfry spod kodu kreskowego (np. 590…)" aria-label="Kod kreskowy EAN" />
@@ -333,8 +456,26 @@ export function Food() {
           )}
           {searchMsg && <p className="hint">{searchMsg}</p>}
 
-          {(localResults.length > 0 || results.length > 0) && (
+          {(myMatches.length > 0 || recipeMatches.length > 0 || localResults.length > 0 || results.length > 0) && (
             <div className="results">
+              {myMatches.map(p => (
+                <div className="result" key={p.id}>
+                  <button type="button" className="result-main" onClick={() => pick(p)}>
+                    <span className="result-ph own"><Package size={17} /></span>
+                    <span className="result-name"><b>{p.name} <span className="tag own">Mój produkt</span></b><small>porcja {p.servingGrams} g · B {round1(p.protein)} · W {round1(p.carbs)} · T {round1(p.fat)} /100 g</small></span>
+                    <strong>{p.kcal}<small> kcal</small></strong>
+                  </button>
+                </div>
+              ))}
+              {recipeMatches.map(r => (
+                <div className="result" key={"r" + r.id}>
+                  <button type="button" className="result-main" onClick={() => addRecipeToLog(r)} title="Dodaj 1 porcję do dziennika">
+                    <span className="result-ph recipe"><ChefHat size={17} /></span>
+                    <span className="result-name"><b>{r.name} <span className="tag recipe">Przepis</span></b><small>1 porcja · B {round1(r.protein_per_serving)} · W {round1(r.carbs_per_serving)} · T {round1(r.fat_per_serving)} · kliknij, aby dodać</small></span>
+                    <strong>{Math.round(num(r.kcal_per_serving))}<small> kcal</small></strong>
+                  </button>
+                </div>
+              ))}
               {localResults.length > 0 && <span className="results-group">Baza podstawowa · wartości uśrednione</span>}
               {localResults.map(p => (
                 <div className="result" key={p.id}>
@@ -360,11 +501,12 @@ export function Food() {
             </div>
           )}
 
-          {notFound && !searching && (
+          {notFound && !searching && !myMatches.length && !recipeMatches.length && (
             <div className="not-found">
               <b>{query.trim() ? `Nie znaleziono „${query.trim()}”` : `Brak produktu o kodzie ${barcode} w bazie`}</b>
               <small className="muted">Możesz poprosić AI o oszacowanie wartości albo wpisać je z etykiety.</small>
-              <div className="row">
+              <div className="row wrap">
+                <button type="button" className="secondary" onClick={() => openProductSheet(query.trim())}><Package size={16} /> Zapisz jako mój produkt</button>
                 <button type="button" className="primary" disabled={aiBusy} onClick={() => { if (query.trim()) { setAiText(query.trim()); estimateWithAI(query.trim()); } else { setNotFound(false); setAiMsg("Opisz produkt w polu AI poniżej (np. „baton proteinowy czekoladowy 60 g”) i kliknij „Oszacuj”."); } }}>{aiBusy ? <Spinner /> : <Sparkles size={16} />} Oszacuj przez AI</button>
                 <button type="button" className="secondary" onClick={() => { setPicked(null); setPer100(null); setForm({ ...emptyForm, name: query.trim() }); setQuery(""); setNotFound(false); }}><PenLine size={16} /> Dodaj ręcznie</button>
               </div>
@@ -397,7 +539,7 @@ export function Food() {
               {picked.image ? <img src={picked.image} alt="" /> : <span className="result-ph"><Utensils size={20} /></span>}
               <div className="grow">
                 <b>{picked.name}</b>
-                <small>{[picked.brand, picked.local ? "baza podstawowa" : picked.barcode ? "EAN " + picked.barcode : null, `${picked.kcal ?? "?"} kcal / 100 g`].filter(Boolean).join(" · ")}</small>
+                <small>{[picked.brand, picked.own ? "mój produkt" : picked.local ? "baza podstawowa" : picked.barcode ? "EAN " + picked.barcode : null, `${picked.kcal ?? "?"} kcal / 100 g`].filter(Boolean).join(" · ")}</small>
               </div>
               <button type="button" className={"icon-btn fav-btn" + (isFav(picked) ? " on" : "")} aria-label="Ulubione" onClick={() => toggleFav(picked)}><Star size={17} fill={isFav(picked) ? "currentColor" : "none"} /></button>
               <button type="button" className="icon-btn" aria-label="Wyczyść wybór" onClick={clearPicked}><X size={16} /></button>
@@ -413,12 +555,6 @@ export function Food() {
         )}
 
         <form onSubmit={submit} className="food-form">
-          <span className="field-label">Do którego posiłku dodajesz?</span>
-          <div className="meal-picker">
-            {MEAL_CHOICES.map(([label, icon]) => (
-              <button type="button" key={label} className={"meal-chip" + (meal === label ? " active" : "")} onClick={() => setMeal(label)}><span aria-hidden="true">{icon}</span> {label}</button>
-            ))}
-          </div>
           <div className="form-grid">
             <label className="field span-2"><span>Nazwa produktu</span>
               <input required value={form.name} onChange={e => { setField({ name: e.target.value }); setPer100(null); setPicked(null); setAiMsg(""); }} placeholder="Np. owsianka, skyr, banan…" />
@@ -465,11 +601,13 @@ export function Food() {
       </section>
 
       <MealIdea day={day} meal={meal} />
+      </>}
 
+      {tab === "log" && <>
       <section className="card">
         <div className="card-head"><div><p className="eyebrow">TWOJE WPISY</p><h3>Posiłki · {relativeDayLabel(day, today)}</h3></div><span className="pill">{pl(dayFood.length, "produkt", "produkty", "produktów")}</span></div>
         {dayFood.length === 0 ? (
-          <div className="empty"><span aria-hidden="true">🥗</span><b>Jeszcze nic tu nie ma</b><p className="muted">Dodaj pierwszy produkt, a podsumowanie dnia zaktualizuje się automatycznie.</p></div>
+          <div className="empty"><span aria-hidden="true">🥗</span><b>Jeszcze nic tu nie ma</b><p className="muted">Dodaj pierwszy produkt, a podsumowanie dnia zaktualizuje się automatycznie.</p><button type="button" className="primary" onClick={() => setTab("add")}><Plus size={16} /> Dodaj posiłek</button></div>
         ) : groups.filter(m => dayFood.some(e => e.data?.meal === m)).map(m => {
           const list = dayFood.filter(e => e.data?.meal === m);
           return (
@@ -487,7 +625,102 @@ export function Food() {
         })}
       </section>
 
+      {dayFood.length > 0 && <button type="button" className="primary full big-add" onClick={() => setTab("add")}><Plus size={18} /> Dodaj kolejny posiłek</button>}
       <WaterCard date={day} />
+      </>}
+
+      {tab === "products" && (
+        <section className="card">
+          <div className="card-head">
+            <div><p className="eyebrow">WŁASNA BAZA</p><h3>Moje produkty</h3></div>
+            <button type="button" className="primary small" onClick={() => openProductSheet()}><Plus size={16} /> Nowy</button>
+          </div>
+          {userFoods.length === 0 ? (
+            <div className="empty"><span aria-hidden="true">📦</span><b>Brak własnych produktów</b><p className="muted">Zapisz produkty, których nie ma w bazie — pojawią się na górze wyszukiwarki.</p></div>
+          ) : (
+            <div className="results">
+              {userFoods.map(f => (
+                <div className="result" key={f.id}>
+                  <button type="button" className="result-main" onClick={() => { pick(userFoodToProduct(f)); setTab("add"); }} title="Użyj w nowym wpisie">
+                    <span className="result-ph own"><Package size={17} /></span>
+                    <span className="result-name"><b>{f.name}</b><small>porcja {f.default_portion} g · B {round1(f.protein_per_100g)} · W {round1(f.carbs_per_100g)} · T {round1(f.fat_per_100g)} /100 g</small></span>
+                    <strong>{Math.round(num(f.kcal_per_100g))}<small> kcal</small></strong>
+                  </button>
+                  <button type="button" className="icon-btn danger" aria-label={`Usuń ${f.name}`} onClick={() => deleteProduct(f)}><Trash2 size={16} /></button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {tab === "recipes" && (
+        <section className="card">
+          <div className="card-head">
+            <div><p className="eyebrow">KUCHNIA</p><h3>Moje przepisy</h3></div>
+            <button type="button" className="primary small" onClick={() => openRecipeSheet()}><Plus size={16} /> Nowy</button>
+          </div>
+          <span className="field-label">Dodawaj do posiłku:</span>
+          <div className="meal-picker">
+            {MEAL_CHOICES.map(([label, icon]) => (
+              <button type="button" key={label} className={"meal-chip" + (meal === label ? " active" : "")} onClick={() => setMeal(label)}><span aria-hidden="true">{icon}</span> {label}</button>
+            ))}
+          </div>
+          {recipes.length === 0 ? (
+            <div className="empty"><span aria-hidden="true">👨‍🍳</span><b>Brak przepisów</b><p className="muted">Zapisz ulubione dania z makro na porcję i dodawaj je jednym kliknięciem.</p></div>
+          ) : (
+            <div className="recipe-grid">
+              {recipes.map(r => (
+                <article className="recipe-card" key={r.id}>
+                  <div className="recipe-head">
+                    <div className="grow"><b>{r.name}</b><small className="muted">{pl(r.servings || 1, "porcja", "porcje", "porcji")} · {Math.round(num(r.kcal_per_serving))} kcal / porcję</small></div>
+                    <button type="button" className="icon-btn" aria-label={`Edytuj ${r.name}`} onClick={() => openRecipeSheet(r)}><Pencil size={16} /></button>
+                    <button type="button" className="icon-btn danger" aria-label={`Usuń ${r.name}`} onClick={() => deleteRecipe(r)}><Trash2 size={16} /></button>
+                  </div>
+                  <div className="recipe-macros"><span className="macro-protein">B {round1(r.protein_per_serving)} g</span><span className="macro-carbs">W {round1(r.carbs_per_serving)} g</span><span className="macro-fat">T {round1(r.fat_per_serving)} g</span></div>
+                  {r.description && <p className="muted recipe-desc">{r.description}</p>}
+                  {r.ingredients?.length > 0 && (
+                    <details className="recipe-ingr"><summary><ListChecks size={14} /> Składniki ({r.ingredients.length})</summary>
+                      <ul>{r.ingredients.map((i, k) => <li key={k}>{[i.amount, i.unit, i.name].filter(Boolean).join(" ")}</li>)}</ul>
+                    </details>
+                  )}
+                  <button type="button" className="primary full" onClick={() => addRecipeToLog(r)}><Plus size={16} /> Dodaj do dziennika · {meal}</button>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <BottomSheet open={productSheet} onClose={() => setProductSheet(false)} title="Nowy własny produkt">
+        <form onSubmit={saveProduct} className="lib-form">
+          <label className="field"><span>Nazwa</span><input required value={productForm.name} onChange={e => setProductForm(f => ({ ...f, name: e.target.value }))} placeholder="Np. Owsianka mamy" maxLength={160} /></label>
+          <div className="form-grid four">
+            {[["kcal", "Kcal / 100 g", ""], ["protein", "Białko", "macro-protein"], ["carbs", "Węgle", "macro-carbs"], ["fat", "Tłuszcz", "macro-fat"]].map(([k, label, cls]) => (
+              <label className={"field " + cls} key={k}><span>{label}</span><input type="text" inputMode="decimal" required={k === "kcal"} value={productForm[k]} onChange={e => setProductForm(f => ({ ...f, [k]: e.target.value }))} placeholder={k === "kcal" ? "kcal" : "g"} /></label>
+            ))}
+          </div>
+          <label className="field"><span>Domyślna porcja <small>(g)</small></span><input type="text" inputMode="numeric" value={productForm.portion} onChange={e => setProductForm(f => ({ ...f, portion: e.target.value }))} /></label>
+          <small className="muted">Wartości podaj na 100 g (jak na etykiecie).</small>
+          <button type="submit" className="primary full" disabled={libBusy}>{libBusy ? <Spinner /> : "Zapisz produkt"}</button>
+        </form>
+      </BottomSheet>
+
+      <BottomSheet open={recipeSheet} onClose={() => setRecipeSheet(false)} title={recipeEdit ? "Edytuj przepis" : "Nowy przepis"}>
+        <form onSubmit={saveRecipe} className="lib-form">
+          <label className="field"><span>Nazwa</span><input required value={recipeForm.name} onChange={e => setRecipeForm(f => ({ ...f, name: e.target.value }))} placeholder="Np. Domowa pizza Margherita" maxLength={160} /></label>
+          <label className="field"><span>Opis</span><textarea rows={2} value={recipeForm.description} onChange={e => setRecipeForm(f => ({ ...f, description: e.target.value }))} maxLength={2000} placeholder="Opcjonalnie" /></label>
+          <label className="field"><span>Liczba porcji</span><input type="text" inputMode="numeric" value={recipeForm.servings} onChange={e => setRecipeForm(f => ({ ...f, servings: e.target.value }))} /></label>
+          <span className="field-label">Makro na 1 porcję</span>
+          <div className="form-grid four">
+            {[["kcal", "Kcal", ""], ["protein", "Białko", "macro-protein"], ["carbs", "Węgle", "macro-carbs"], ["fat", "Tłuszcz", "macro-fat"]].map(([k, label, cls]) => (
+              <label className={"field " + cls} key={k}><span>{label}</span><input type="text" inputMode="decimal" required={k === "kcal"} value={recipeForm[k]} onChange={e => setRecipeForm(f => ({ ...f, [k]: e.target.value }))} placeholder={k === "kcal" ? "kcal" : "g"} /></label>
+            ))}
+          </div>
+          <label className="field"><span>Składniki <small>(jeden w linii, opcjonalnie)</small></span><textarea rows={4} value={recipeForm.ingredients} onChange={e => setRecipeForm(f => ({ ...f, ingredients: e.target.value }))} placeholder={"250 g mąki\n200 ml passaty\n125 g mozzarelli"} /></label>
+          <button type="submit" className="primary full" disabled={libBusy}>{libBusy ? <Spinner /> : "Zapisz przepis"}</button>
+        </form>
+      </BottomSheet>
 
       {scannerOpen && (
         <Scanner
