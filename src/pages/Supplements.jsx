@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Bell, BellOff, Clock3, Pencil, Pill, Plus, Trash2, X } from "lucide-react";
+import { Bell, BellOff, CheckCircle2, Circle, Clock3, Pencil, Pill, Plus, Trash2, X } from "lucide-react";
 import { useApp } from "../context.js";
 import { useToast } from "../components/Toast.jsx";
 import { Spinner } from "../components/Spinner.jsx";
@@ -93,6 +93,14 @@ export function Supplements() {
       setList(l => l.map(x => x.id === s.id ? r.supplement : x));
     } catch (err) { reportError(err); }
   };
+  const toggleTake = async (s, time) => {
+    const key = time || "";
+    const isTaken = (s.taken_today || []).includes(key);
+    try {
+      await api(`/api/supplements/${s.id}/take`, { method: isTaken ? "DELETE" : "POST", body: JSON.stringify({ time: time || null }) });
+      setList(l => l.map(x => x.id === s.id ? { ...x, taken_today: isTaken ? (x.taken_today || []).filter(t => t !== key) : [...(x.taken_today || []), key] } : x));
+    } catch (err) { reportError(err); }
+  };
   const remove = async s => {
     if (!window.confirm(`Usunąć „${s.name}”?`)) return;
     try { await api("/api/supplements/" + s.id, { method: "DELETE" }); setList(l => l.filter(x => x.id !== s.id)); toast(`Usunięto: ${s.name}`, { type: "info" }); }
@@ -130,11 +138,19 @@ export function Supplements() {
                   <b>{s.name}</b>
                   <small className="muted">{s.dose ? `${s.dose} ${s.unit || ""}` : "dawka własna"}</small>
                   {s.reminder_times?.length > 0 && (
-                    <div className="supp-times">{s.reminder_times.map(t => <span className="pill" key={t}><Clock3 size={12} /> {t}</span>)}</div>
+                    <div className="supp-times">{s.reminder_times.map(t => {
+                      const done = (s.taken_today || []).includes(t);
+                      return <button key={t} type="button" className={"pill take-pill" + (done ? " taken" : "")} aria-pressed={done} aria-label={`${done ? "Odznacz" : "Zaznacz"} dawkę ${t} jako wziętą`} onClick={() => toggleTake(s, t)}>{done ? <CheckCircle2 size={12} /> : <Clock3 size={12} />} {t}</button>;
+                    })}</div>
                   )}
                   {s.notes && <small className="muted supp-notes">{s.notes}</small>}
                 </div>
                 <div className="supp-actions">
+                  {!(s.reminder_times?.length > 0) && (
+                    <button type="button" className={"take-btn" + ((s.taken_today || []).includes("") ? " taken" : "")} aria-pressed={(s.taken_today || []).includes("")} aria-label="Wziąłem dziś" title="Wziąłem dziś" onClick={() => toggleTake(s, null)}>
+                      {(s.taken_today || []).includes("") ? <CheckCircle2 size={22} /> : <Circle size={22} />}
+                    </button>
+                  )}
                   <button type="button" className="icon-btn" aria-label={s.active === false ? "Włącz przypomnienia" : "Wstrzymaj przypomnienia"} onClick={() => toggleActive(s)}>{s.active === false ? <BellOff size={17} /> : <Bell size={17} />}</button>
                   <button type="button" className="icon-btn" aria-label={`Edytuj ${s.name}`} onClick={() => openEdit(s)}><Pencil size={17} /></button>
                   <button type="button" className="icon-btn danger" aria-label={`Usuń ${s.name}`} onClick={() => remove(s)}><Trash2 size={17} /></button>

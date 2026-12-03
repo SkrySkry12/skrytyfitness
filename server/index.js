@@ -881,9 +881,31 @@ const supplementSchema = z.object({
 const zErr = parsed => parsed.error.issues[0]?.message || "Niepoprawne dane.";
 const uniqTimes = list => [...new Set(list || [])].sort();
 
+// "Today" follows the user's timezone; dose without a time is stored as '' (NULL would break UNIQUE dedupe).
+const userToday = async userId => dateInTz((await getSettings(userId)).timezone || DEFAULT_TZ);
 app.get("/api/supplements", auth, h(async (req, res) => {
-  const r = await pool.query("SELECT * FROM supplements WHERE user_id=$1 ORDER BY created_at", [req.session.userId]);
+  const r = await pool.query(
+    `SELECT s.*, COALESCE((SELECT array_agg(COALESCE(t.taken_time,'')) FROM supplement_taken_log t
+       WHERE t.supplement_id=s.id AND t.user_id=s.user_id AND t.taken_date=$2::date), ARRAY[]::text[]) AS taken_today
+     FROM supplements s WHERE s.user_id=$1 ORDER BY s.created_at`,
+    [req.session.userId, await userToday(req.session.userId)]
+  );
   res.json({ supplements: r.rows });
+}));
+const takeTime = body => { const t = body?.time; return typeof t === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : ""; };
+app.post("/api/supplements/:id/take", auth, validId, h(async (req, res) => {
+  const r = await pool.query(
+    "INSERT INTO supplement_taken_log(user_id,supplement_id,taken_date,taken_time) SELECT $1,id,$3::date,$4 FROM supplements WHERE id=$2 AND user_id=$1 ON CONFLICT DO NOTHING",
+    [req.session.userId, req.entryId, await userToday(req.session.userId), takeTime(req.body)]
+  );
+  res.json({ ok: true, inserted: r.rowCount });
+}));
+app.delete("/api/supplements/:id/take", auth, validId, h(async (req, res) => {
+  await pool.query(
+    "DELETE FROM supplement_taken_log WHERE user_id=$1 AND supplement_id=$2 AND taken_date=$3::date AND COALESCE(taken_time,'')=$4",
+    [req.session.userId, req.entryId, await userToday(req.session.userId), takeTime(req.body)]
+  );
+  res.json({ ok: true });
 }));
 app.post("/api/supplements", auth, h(async (req, res) => {
   const p = supplementSchema.safeParse(req.body);
@@ -1106,6 +1128,10 @@ async function sendSupplementReminders() {
       // 3-minute tolerance covers a skipped tick; claim table keeps it to one push per time per day.
       const time = (row.reminder_times || []).find(t => { const diff = minutes - toMinutes(t); return diff >= 0 && diff < 3; });
       if (!time) continue;
+      const taken = await pool.query(
+        "SELECT 1 FROM supplement_taken_log WHERE supplement_id=$1 AND taken_date=$2::date AND taken_time=$3 LIMIT 1", [row.id, date, time]
+      );
+      if (taken.rowCount) continue;
       const claimed = await pool.query(
         "INSERT INTO supplement_reminders_sent(supplement_id,reminder_date,reminder_time) VALUES($1,$2::date,$3) ON CONFLICT DO NOTHING RETURNING supplement_id",
         [row.id, date, time]

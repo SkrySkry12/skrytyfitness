@@ -109,6 +109,14 @@ export async function initDb() {
       reminder_time TEXT NOT NULL,
       PRIMARY KEY (supplement_id, reminder_date, reminder_time)
     );
+    CREATE TABLE IF NOT EXISTS supplement_taken_log (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      supplement_id INTEGER REFERENCES supplements(id) ON DELETE CASCADE,
+      taken_date DATE NOT NULL DEFAULT CURRENT_DATE,
+      taken_time TEXT,
+      UNIQUE(user_id, supplement_id, taken_date, taken_time)
+    );
     CREATE TABLE IF NOT EXISTS user_foods (
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,

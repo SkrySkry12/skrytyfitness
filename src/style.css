@@ -962,3 +962,7 @@ body.has-rest-timer .toast-stack { bottom: calc(146px + var(--safe-bottom)); }
 .supp-preset.custom { border-style: dashed; }
 .supp-preset .risky { color: var(--muted, #9aa); margin-left: 2px; }
 .supp-preset .risky-note { font-size: 10px; opacity: .7; font-style: italic; }
+.take-btn { background: none; border: none; cursor: pointer; padding: 4px; color: var(--muted, #9aa); transition: color .15s; display: inline-flex; }
+.take-btn.taken { color: var(--accent); }
+.take-pill { cursor: pointer; border: none; background: none; color: inherit; font: inherit; }
+.take-pill.taken { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
