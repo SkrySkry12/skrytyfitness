@@ -79,7 +79,7 @@ export async function initDb() {
       id SERIAL PRIMARY KEY,
       code VARCHAR(8) UNIQUE NOT NULL,
       creator_id INT REFERENCES users(id) ON DELETE CASCADE,
-      type VARCHAR(10) NOT NULL CHECK (type IN ('workout','plan')),
+      type VARCHAR(10) NOT NULL CHECK (type IN ('workout','plan','meal')),
       payload JSONB NOT NULL,
       uses_left INT,
       uses_total INT NOT NULL DEFAULT 0,
@@ -92,6 +92,8 @@ export async function initDb() {
     -- 2.7.0: premium themes
     ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_themes BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_food_share BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE share_codes DROP CONSTRAINT IF EXISTS share_codes_type_check;
+    ALTER TABLE share_codes ADD CONSTRAINT share_codes_type_check CHECK (type IN ('workout','plan','meal'));
     CREATE TABLE IF NOT EXISTS supplements (
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
