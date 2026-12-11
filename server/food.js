@@ -136,6 +136,16 @@ export async function lookupBarcode(input) {
       break;
     }
   }
+  // Fallback: USDA branded foods (mostly US products, but cheap to check).
+  try {
+    const usda = await usdaByBarcode(norm.variants);
+    if (usda?.name) {
+      const result = { code: norm.code, product: { ...usda, barcode: norm.code } };
+      cacheSet(key, result, 24 * 60 * 60 * 1000);
+      return result;
+    }
+    reachable = true;
+  } catch (error) { console.warn(`[USDA] kod ${norm.code}: ${error.message}`); }
   if (!reachable) {
     const cause = [...new Set(causes)].slice(-3).join("; ") || "błąd sieci";
     console.error(`[OFF] kod ${norm.code}: baza nieosiągalna po ${Date.now() - started} ms – ${cause}`);
@@ -157,15 +167,112 @@ export async function offSelfTest() {
   }
 }
 
+// --- USDA FoodData Central --------------------------------------------------------------
+const USDA_URL = "https://api.nal.usda.gov/fdc/v1/foods/search";
+const usdaKey = () => process.env.USDA_API_KEY || "DEMO_KEY";
+const nutrient = (food, ids) => {
+  for (const n of food.foodNutrients || []) {
+    const id = Number(n.nutrientId ?? n.nutrient?.id), num = String(n.nutrientNumber ?? n.nutrient?.number ?? "");
+    if (ids.includes(id) || ids.includes(num)) {
+      if (ids === KCAL_IDS && /kj/i.test(n.unitName || "")) return numOrNull(n.value) != null ? n.value / 4.184 : null;
+      return numOrNull(n.value);
+    }
+  }
+  return null;
+};
+const KCAL_IDS = [1008, "208", 2047, 2048, "957", "958"];
+const capFirst = s => { const t = String(s || "").trim().toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
+
+/** USDA values in search results are per 100 g (Branded foods: per 100 g/ml of label data). */
+export function mapUsda(food, displayName = null) {
+  if (!food) return null;
+  const kcal = nutrient(food, KCAL_IDS), protein = nutrient(food, [1003, "203"]), carbs = nutrient(food, [1005, "205"]), fat = nutrient(food, [1004, "204"]);
+  const serving = food.servingSizeUnit && /^g|ml$/i.test(food.servingSizeUnit) ? numOrNull(food.servingSize) : null;
+  const desc = capFirst(food.description);
+  return {
+    name: displayName ? `${displayName} — ${desc}` : desc || null,
+    brand: food.brandName || food.brandOwner || null,
+    barcode: food.gtinUpc ? String(food.gtinUpc).replace(/\D/g, "") || null : null,
+    quantity: null,
+    servingSize: food.householdServingFullText || null,
+    servingGrams: serving && serving > 0 && serving < 5000 ? r1(serving) : null,
+    kcal: kcal != null ? Math.round(kcal) : null,
+    protein: protein != null ? r1(protein) : null,
+    carbs: carbs != null ? r1(carbs) : null,
+    fat: fat != null ? r1(fat) : null,
+    complete: kcal != null && kcal < 1000 && protein != null && carbs != null && fat != null,
+    image: null,
+    polish: false,
+    source: "USDA"
+  };
+}
+
+async function usdaSearch(params, timeout = 6000) {
+  const url = new URL(USDA_URL);
+  url.search = new URLSearchParams({ api_key: usdaKey(), pageSize: "25", ...params }).toString();
+  const data = await offFetch(url, timeout);
+  return data.foods || [];
+}
+
+// Minimal PL→EN dictionary so Polish queries also hit USDA (generic foods are in English).
+const PL_EN = {
+  kurczak: "chicken", kurczaka: "chicken", piers: "breast", udko: "thigh", indyk: "turkey", indyka: "turkey", wolowina: "beef", wolowy: "beef",
+  wieprzowina: "pork", schab: "pork loin", boczek: "bacon", szynka: "ham", kielbasa: "sausage", parowki: "frankfurter", mieso: "meat", mielone: "ground",
+  ryba: "fish", losos: "salmon", tunczyk: "tuna", dorsz: "cod", sledz: "herring", makrela: "mackerel", krewetki: "shrimp", pstrag: "trout",
+  jajko: "egg", jajka: "egg", jaja: "egg", mleko: "milk", ser: "cheese", jogurt: "yogurt", maslo: "butter", smietana: "cream", twarog: "cottage cheese",
+  chleb: "bread", bulka: "roll", ryz: "rice", makaron: "pasta", kasza: "groats", gryczana: "buckwheat", owsiane: "oats", platki: "flakes", maka: "flour",
+  ziemniaki: "potatoes", ziemniak: "potato", bataty: "sweet potato", frytki: "french fries", fasola: "beans", ciecierzyca: "chickpeas", soczewica: "lentils", groszek: "peas",
+  jablko: "apple", banan: "banana", gruszka: "pear", pomarancza: "orange", truskawki: "strawberries", maliny: "raspberries", borowki: "blueberries", winogrona: "grapes",
+  sliwka: "plum", wisnie: "cherries", arbuz: "watermelon", cytryna: "lemon", ananas: "pineapple", awokado: "avocado", brzoskwinia: "peach",
+  pomidor: "tomato", ogorek: "cucumber", papryka: "pepper", marchew: "carrot", marchewka: "carrot", cebula: "onion", czosnek: "garlic", salata: "lettuce",
+  szpinak: "spinach", brokul: "broccoli", brokuly: "broccoli", kalafior: "cauliflower", kapusta: "cabbage", cukinia: "zucchini", pieczarki: "mushrooms", grzyby: "mushrooms",
+  kukurydza: "corn", burak: "beet", dynia: "pumpkin", orzechy: "nuts", wloskie: "walnuts", migdaly: "almonds", orzeszki: "peanuts", ziemne: "peanuts",
+  oliwa: "olive oil", olej: "oil", cukier: "sugar", miod: "honey", czekolada: "chocolate", lody: "ice cream", ciastka: "cookies", sok: "juice", kawa: "coffee",
+  herbata: "tea", piwo: "beer", wino: "wine", woda: "water", surowy: "raw", surowa: "raw", gotowany: "cooked", gotowana: "cooked", gotowane: "cooked",
+  smazony: "fried", smazona: "fried", pieczony: "roasted", pieczona: "roasted", grillowany: "grilled", grillowana: "grilled", chudy: "lean", pelnoziarnisty: "whole wheat",
+  bialko: "protein", odzywka: "protein powder", baton: "bar", tofu: "tofu", hummus: "hummus", zupa: "soup", sos: "sauce", ketchup: "ketchup", majonez: "mayonnaise"
+};
+export function translatePl(query) {
+  const words = fold(query).split(/\s+/).filter(w => w && !["z", "ze", "w", "we", "i", "na", "do", "bez"].includes(w));
+  let hits = 0;
+  const out = words.map(w => {
+    const t = PL_EN[w] || (w.length > 5 ? Object.entries(PL_EN).find(([k]) => k.length > 4 && (w.startsWith(k) || k.startsWith(w.slice(0, -1))))?.[1] : null);
+    if (t) { hits++; return t; }
+    return w;
+  });
+  return { text: out.join(" "), translated: hits > 0, hits, total: words.length };
+}
+
+async function searchUsda(query) {
+  const tr = translatePl(query);
+  // Untranslated Polish words would only produce noise in USDA – skip unless at least half was translated.
+  if (tr.hits * 2 < tr.total) return { items: [], en: tr.text };
+  const foods = await usdaSearch({ query: tr.text, dataType: "Foundation,SR Legacy,Survey (FNDDS),Branded" });
+  const label = tr.translated ? capFirst(query) : null;
+  return { items: foods.map(f => mapUsda(f, label && f.dataType !== "Branded" ? label : null)), en: tr.text };
+}
+
+/** USDA branded foods by GTIN/UPC – fallback when OFF has no product. */
+async function usdaByBarcode(variants) {
+  const strip = c => String(c || "").replace(/\D/g, "").replace(/^0+/, "");
+  const wanted = new Set(variants.map(strip));
+  for (const code of variants.slice(0, 2)) {
+    const foods = await usdaSearch({ query: code, dataType: "Branded", pageSize: "10" });
+    const hit = foods.find(f => wanted.has(strip(f.gtinUpc)));
+    if (hit) return mapUsda(hit);
+  }
+  return null;
+}
+
 // --- search ------------------------------------------------------------------------------
-async function searchLegacy(query, polishOnly) {
-  const url = new URL("https://world.openfoodfacts.org/cgi/search.pl");
+async function searchLegacy(query, polishOnly, host = "world") {
+  const url = new URL(`https://${host}.openfoodfacts.org/cgi/search.pl`);
   url.search = new URLSearchParams({
     search_terms: query, search_simple: "1", action: "process", json: "1", page_size: "30",
     sort_by: "unique_scans_n", fields: FIELDS, lc: "pl",
     ...(polishOnly ? { tagtype_0: "countries", tag_contains_0: "contains", tag_0: "poland" } : {})
   }).toString();
-  const data = await offFetch(url, 9000);
+  const data = await offFetch(url, 6000);
   return (data.products || []).map(p => mapProduct(p));
 }
 
@@ -175,7 +282,7 @@ async function searchElastic(query, polishOnly) {
     q: polishOnly ? `${query} countries_tags:"en:poland"` : query,
     langs: "pl,en", page_size: "30", sort_by: "-unique_scans_n", fields: FIELDS
   }).toString();
-  const data = await offFetch(url, 8000);
+  const data = await offFetch(url, 6000);
   return (data.hits || []).map(p => mapProduct(p));
 }
 
@@ -205,31 +312,39 @@ function rank(products, query) {
     .map(x => x.p);
 }
 
-/** Returns { products, source, partial } – never throws for OFF outages (returns empty + warning). */
+/** Queries all sources in parallel (each with its own ~6 s timeout) and merges them. Never throws. */
 export async function searchProducts(query) {
   const key = "search:" + fold(query);
   const cached = cacheGet(key);
   if (cached) return cached;
-  const attempts = [
-    () => searchLegacy(query, true),
-    () => searchElastic(query, true),
-    () => searchLegacy(query, false),
-    () => searchElastic(query, false)
+  const sources = [
+    ["OFF Polska", () => searchLegacy(query, false, "pl")],
+    ["OFF świat", () => searchElastic(query, false)],
+    ["USDA", () => searchUsda(query)]
   ];
-  let collected = [], failures = 0;
-  const started = Date.now();
-  for (const attempt of attempts) {
-    if (Date.now() - started > 10000) break; // keep the UI responsive
-    try {
-      collected = collected.concat(await attempt());
-    } catch (error) {
-      failures++;
-      console.warn("[OFF] search attempt failed:", error.message);
-    }
-    if (rank(collected, query).length >= 8) break;
+  const settled = await Promise.allSettled(sources.map(([, run]) => run()));
+  let off = [], usda = [], en = query;
+  settled.forEach((r, i) => {
+    if (r.status === "rejected") { console.warn(`[search] ${sources[i][0]} nie odpowiada: ${r.reason?.message}`); return; }
+    if (sources[i][0] === "USDA") { usda = r.value.items; en = r.value.en; } else off = off.concat(r.value);
+  });
+  const offRanked = rank(off, query);
+  const usdaRanked = rank(usda.map(p => ({ ...p, _match: p.name })), en === query ? query : en.split(" ").slice(0, 3).join(" "))
+    .concat(rank(usda, query)); // branded items may still match the original words
+  const seen = new Set(offRanked.flatMap(p => [p.barcode, fold(p.name)].filter(Boolean)));
+  const extra = [];
+  for (const p of usdaRanked) {
+    const keys = [p.barcode, fold(p.name)].filter(Boolean);
+    if (keys.some(k => seen.has(k))) continue;
+    keys.forEach(k => seen.add(k)); delete p._match; extra.push(p);
   }
-  const products = rank(collected, query).slice(0, 15);
-  const result = { products, source: "Open Food Facts", warning: failures === attempts.length ? "Baza Open Food Facts chwilowo nie odpowiada." : null };
-  if (failures < attempts.length) cacheSet(key, result, 30 * 60 * 1000);
+  const products = offRanked.slice(0, 14).concat(extra.slice(0, 8));
+  const failures = settled.filter(r => r.status === "rejected").length;
+  const result = {
+    products,
+    source: [...new Set(products.map(p => p.source))].join(" + ") || "brak",
+    warning: failures === sources.length ? "Bazy produktów chwilowo nie odpowiadają." : null
+  };
+  if (failures < sources.length) cacheSet(key, result, 30 * 60 * 1000);
   return result;
 }

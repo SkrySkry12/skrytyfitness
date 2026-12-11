@@ -686,9 +686,9 @@ app.get("/api/food/barcode/:code", auth, foodLimiter, h(async (req, res) => {
   try {
     const result = await lookupBarcode(req.params.code);
     if (!result.product) {
-      return res.json({ product: null, code: result.code, message: `Produktu o kodzie ${result.code} nie ma jeszcze w bazie Open Food Facts. Wpisz nazwę i oszacuj wartości przez AI albo dodaj je ręcznie z etykiety.` });
+      return res.json({ product: null, code: result.code, message: `Produktu o kodzie ${result.code} nie ma w bazach Open Food Facts ani USDA. Wpisz nazwę i oszacuj wartości przez AI albo dodaj je ręcznie z etykiety.` });
     }
-    res.json({ ...result, source: "Open Food Facts" });
+    res.json({ ...result, source: result.product.source || "Open Food Facts" });
   } catch (error) {
     if (error instanceof OffError && error.status === 400) return res.status(400).json({ error: error.message });
     console.error(`[OFF] skan ${req.params.code} nieudany: ${error.message}`);

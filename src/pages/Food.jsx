@@ -586,18 +586,18 @@ export function Food() {
                 <div className="result" key={p.id}>
                   <button type="button" className="result-main" onClick={() => pick(p)}>
                     <span className="result-ph"><Utensils size={17} /></span>
-                    <span className="result-name"><b>{p.name}</b><small>{p.servingSize} = {p.servingGrams} g · B {round1(p.protein)} · W {round1(p.carbs)} · T {round1(p.fat)} /100 g</small></span>
+                    <span className="result-name"><b>{p.name} <span className="tag src">baza podstawowa</span></b><small>{p.servingSize} = {p.servingGrams} g · B {round1(p.protein)} · W {round1(p.carbs)} · T {round1(p.fat)} /100 g</small></span>
                     <strong>{p.kcal}<small> kcal</small></strong>
                   </button>
                   <button type="button" className={"icon-btn fav-btn" + (isFav(p) ? " on" : "")} aria-label={isFav(p) ? "Usuń z ulubionych" : "Dodaj do ulubionych"} onClick={() => toggleFav(p)}><Star size={17} fill={isFav(p) ? "currentColor" : "none"} /></button>
                 </div>
               ))}
-              {results.length > 0 && <span className="results-group">Open Food Facts · produkty ze sklepów</span>}
+              {results.length > 0 && <span className="results-group">Z internetu · Open Food Facts i USDA</span>}
               {results.map((p, i) => (
                 <div className="result" key={p.barcode || p.name + i}>
                   <button type="button" className="result-main" onClick={() => pick(p)}>
                     {p.image ? <img src={p.image} alt="" loading="lazy" /> : <span className="result-ph"><Utensils size={17} /></span>}
-                    <span className="result-name"><b>{p.name}</b><small>{[p.brand, p.quantity].filter(Boolean).join(" · ") || "na 100 g"} · B {round1(p.protein)} · W {round1(p.carbs)} · T {round1(p.fat)}</small></span>
+                    <span className="result-name"><b>{p.name} <span className={"tag src" + (p.source === "USDA" ? " usda" : "")}>{p.source === "USDA" ? "USDA" : "Open Food Facts"}</span></b><small>{[p.brand, p.quantity].filter(Boolean).join(" · ") || "na 100 g"} · B {round1(p.protein)} · W {round1(p.carbs)} · T {round1(p.fat)}</small></span>
                     <strong>{p.kcal}<small> kcal</small></strong>
                   </button>
                   <button type="button" className={"icon-btn fav-btn" + (isFav(p) ? " on" : "")} aria-label={isFav(p) ? "Usuń z ulubionych" : "Dodaj do ulubionych"} onClick={() => toggleFav(p)}><Star size={17} fill={isFav(p) ? "currentColor" : "none"} /></button>
@@ -644,7 +644,7 @@ export function Food() {
               {picked.image ? <img src={picked.image} alt="" /> : <span className="result-ph"><Utensils size={20} /></span>}
               <div className="grow">
                 <b>{picked.name}</b>
-                <small>{[picked.brand, picked.own ? "mój produkt" : picked.local ? "baza podstawowa" : picked.barcode ? "EAN " + picked.barcode : null, `${picked.kcal ?? "?"} kcal / 100 g`].filter(Boolean).join(" · ")}</small>
+                <small>{[picked.brand, picked.own ? "mój produkt" : picked.local ? "baza podstawowa" : picked.source === "USDA" ? "USDA" + (picked.barcode ? " · EAN " + picked.barcode : "") : picked.barcode ? "EAN " + picked.barcode : null, `${picked.kcal ?? "?"} kcal / 100 g`].filter(Boolean).join(" · ")}</small>
               </div>
               <button type="button" className={"icon-btn fav-btn" + (isFav(picked) ? " on" : "")} aria-label="Ulubione" onClick={() => toggleFav(picked)}><Star size={17} fill={isFav(picked) ? "currentColor" : "none"} /></button>
               <button type="button" className="icon-btn" aria-label="Wyczyść wybór" onClick={clearPicked}><X size={16} /></button>

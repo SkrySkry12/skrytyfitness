@@ -992,3 +992,5 @@ body.has-rest-timer .toast-stack { bottom: calc(146px + var(--safe-bottom)); }
 .meal-code-row { display: flex; align-items: center; gap: 10px; }
 .meal-code-row input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: .12em; }
 .danger-text { color: var(--danger, #ff5d6c); }
+.tag.src { background: color-mix(in srgb, var(--text-2) 16%, transparent); color: var(--text-2); text-transform: none; }
+.tag.src.usda { background: rgba(80, 140, 255, .18); color: #7aa7ff; }
