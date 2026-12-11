@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Bell, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ChefHat, Clock3, History, Keyboard, ListChecks, Lock, Package, PenLine, Pencil, Share2, Ticket, Plus, ScanBarcode, Search, Sparkles, Star, Trash2, Utensils, X } from "lucide-react";
+import { Bell, BookOpen, BookmarkPlus, CheckCircle2, ChevronLeft, ChevronRight, ChefHat, Clock3, History, Keyboard, ListChecks, Lock, Package, PenLine, Pencil, Share2, Ticket, Plus, ScanBarcode, Search, Sparkles, Star, Trash2, Utensils, X } from "lucide-react";
 import { BottomSheet } from "../components/BottomSheet.jsx";
 import { ShareCodeSheet } from "../components/ShareSheet.jsx";
 import { useApp } from "../context.js";
@@ -211,6 +211,8 @@ export function Food() {
     if (![8, 12, 13, 14].includes(code.length)) { setSearchMsg("Kod kreskowy musi mieć 8, 12 lub 13 cyfr."); return; }
     if (code.length !== 8 && !gtinValid(code)) { setSearchMsg(`Kod ${code} ma błędną cyfrę kontrolną — sprawdź, czy dobrze go przepisano.`); return; }
     setBarcode(code); setBarcodeBusy(true); setSearchMsg(""); setNotFound(false);
+    const own = userFoods.find(f => f.ean === code);
+    if (own) { pick(userFoodToProduct(own)); toast(`Znaleziono w moich produktach: ${own.name}`, { type: "success" }); setManualEan(false); setBarcodeBusy(false); return; }
     try {
       const result = await api("/api/food/barcode/" + encodeURIComponent(code));
       if (!result.product) {
@@ -285,7 +287,7 @@ export function Food() {
     } catch (err) { reportError(err); }
   };
 
-  const openProductSheet = (name = "") => { setProductForm({ ...emptyProduct, name }); setProductSheet(true); };
+  const openProductSheet = (name = "", ean = "") => { setProductForm({ ...emptyProduct, name, ean }); setProductSheet(true); };
   const saveProduct = async e => {
     e.preventDefault();
     if (!productForm.name.trim() || productForm.kcal === "") { toast("Podaj nazwę i kalorie na 100 g.", { type: "error" }); return; }
@@ -293,7 +295,8 @@ export function Food() {
     try {
       const r = await api("/api/user-foods", { method: "POST", body: JSON.stringify({
         name: productForm.name.trim(), kcal_per_100g: num(productForm.kcal), protein_per_100g: num(productForm.protein),
-        carbs_per_100g: num(productForm.carbs), fat_per_100g: num(productForm.fat), default_portion: Math.max(1, Math.round(num(productForm.portion) || 100))
+        carbs_per_100g: num(productForm.carbs), fat_per_100g: num(productForm.fat), default_portion: Math.max(1, Math.round(num(productForm.portion) || 100)),
+        ...(productForm.ean ? { ean: productForm.ean } : {})
       }) });
       setUserFoods(l => [...l, r.food].sort((a, b) => a.name.localeCompare(b.name, "pl")));
       setProductSheet(false);
@@ -419,6 +422,28 @@ export function Food() {
         type: "info",
         action: { label: "Cofnij", onClick: () => createEntry("food", entry.data, dayKey(entry)).catch(reportError) }
       });
+    } catch (err) { reportError(err); }
+  };
+
+  const saveToMyProducts = async entry => {
+    const d = entry.data || {};
+    if (!d.name) return;
+    const g = num(d.grams) || 100;
+    // Przelicz na 100 g
+    const per100 = v => g > 0 ? Math.round((num(v) / g) * 100 * 10) / 10 : num(v);
+    const body = {
+      name: d.name.trim(),
+      kcal_per_100g: Math.min(1000, per100(d.kcal)),
+      protein_per_100g: per100(d.protein),
+      carbs_per_100g: per100(d.carbs),
+      fat_per_100g: per100(d.fat),
+      default_portion: Math.min(5000, Math.max(1, Math.round(g))),
+      ...(d.ean ? { ean: String(d.ean) } : {})
+    };
+    try {
+      await api("/api/user-foods", { method: "POST", body: JSON.stringify(body) });
+      toast(`Zapisano „${d.name}" do moich produktów`, { type: "success" });
+      loadLibrary();
     } catch (err) { reportError(err); }
   };
 
@@ -586,7 +611,7 @@ export function Food() {
               <b>{query.trim() ? `Nie znaleziono „${query.trim()}”` : `Brak produktu o kodzie ${barcode} w bazie`}</b>
               <small className="muted">Możesz poprosić AI o oszacowanie wartości albo wpisać je z etykiety.</small>
               <div className="row wrap">
-                <button type="button" className="secondary" onClick={() => openProductSheet(query.trim())}><Package size={16} /> Zapisz jako mój produkt</button>
+                <button type="button" className="secondary" onClick={() => openProductSheet(query.trim(), query.trim() ? "" : barcode)}><Package size={16} /> Zapisz jako mój produkt</button>
                 <button type="button" className="primary" disabled={aiBusy} onClick={() => { if (query.trim()) { setAiText(query.trim()); estimateWithAI(query.trim()); } else { setNotFound(false); setAiMsg("Opisz produkt w polu AI poniżej (np. „baton proteinowy czekoladowy 60 g”) i kliknij „Oszacuj”."); } }}>{aiBusy ? <Spinner /> : <Sparkles size={16} />} Oszacuj przez AI</button>
                 <button type="button" className="secondary" onClick={() => { setPicked(null); setPer100(null); setForm({ ...emptyForm, name: query.trim() }); setQuery(""); setNotFound(false); }}><PenLine size={16} /> Dodaj ręcznie</button>
               </div>
@@ -718,6 +743,7 @@ export function Food() {
                       <span className="meal-row-top"><b>{e.data?.name}</b><strong>{Math.round(num(e.data?.kcal))}<small> kcal</small></strong></span>
                       <small className="meal-row-macros">{num(e.data?.grams) > 0 ? `${num(e.data?.grams)} g · ` : ""}B {round1(e.data?.protein)} · W {round1(e.data?.carbs)} · T {round1(e.data?.fat)}</small>
                     </button>
+                    <button type="button" className="icon-btn" title="Zapisz do moich produktów" aria-label={`Zapisz ${e.data?.name} do moich produktów`} onClick={() => saveToMyProducts(e)}><BookmarkPlus size={15} /></button>
                     <button type="button" className="icon-btn" aria-label={`Edytuj ${e.data?.name}`} onClick={() => openEdit(e)}><Pencil size={15} /></button>
                   </div>
                 ))}

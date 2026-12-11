@@ -132,6 +132,7 @@ export async function initDb() {
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS user_foods_user_idx ON user_foods(user_id);
+    ALTER TABLE user_foods ADD COLUMN IF NOT EXISTS ean TEXT;
     CREATE TABLE IF NOT EXISTS recipes (
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,

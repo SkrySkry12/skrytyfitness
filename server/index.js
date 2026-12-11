@@ -949,7 +949,8 @@ const userFoodSchema = z.object({
   name: z.string().trim().min(1, "Podaj nazwę produktu").max(160),
   kcal_per_100g: z.coerce.number().min(0, "Kalorie nie mogą być ujemne").max(1000),
   protein_per_100g: macro, carbs_per_100g: macro, fat_per_100g: macro,
-  default_portion: z.coerce.number().int().min(1).max(5000).optional().default(100)
+  default_portion: z.coerce.number().int().min(1).max(5000).optional().default(100),
+  ean: z.string().regex(/^\d{8,14}$/).optional().nullable()
 });
 app.get("/api/user-foods", auth, h(async (req, res) => {
   const r = await pool.query("SELECT * FROM user_foods WHERE user_id=$1 ORDER BY name", [req.session.userId]);
@@ -960,8 +961,8 @@ app.post("/api/user-foods", auth, h(async (req, res) => {
   if (!p.success) return res.status(400).json({ error: zErr(p) });
   const d = p.data;
   const r = await pool.query(
-    "INSERT INTO user_foods(user_id,name,kcal_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,default_portion) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
-    [req.session.userId, d.name, d.kcal_per_100g, d.protein_per_100g ?? 0, d.carbs_per_100g ?? 0, d.fat_per_100g ?? 0, d.default_portion]
+    "INSERT INTO user_foods(user_id,name,kcal_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,default_portion,ean) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+    [req.session.userId, d.name, d.kcal_per_100g, d.protein_per_100g ?? 0, d.carbs_per_100g ?? 0, d.fat_per_100g ?? 0, d.default_portion, d.ean || null]
   );
   res.status(201).json({ food: r.rows[0] });
 }));

@@ -198,7 +198,7 @@ img { max-width: 100%; }
   -webkit-overflow-scrolling: touch;
   padding: 16px 14px calc(var(--nav-h) + var(--safe-bottom) + 24px);
 }
-.page { display: flex; flex-direction: column; gap: 14px; max-width: 640px; margin: 0 auto; }
+.page { display: flex; flex-direction: column; gap: 14px; max-width: 860px; margin: 0 auto; }
 .page-transition { animation: fadeIn .25s ease both; }
 .page-intro { padding: 4px 2px; display: flex; flex-direction: column; gap: 4px; }
 .footer { text-align: center; color: var(--text-3); font-size: var(--fs-xs); letter-spacing: .14em; padding: 24px 0 4px; }
@@ -814,8 +814,8 @@ body.has-rest-timer .toast-stack { bottom: calc(146px + var(--safe-bottom)); }
   .form-grid.four { grid-template-columns: repeat(4, 1fr); }
   .meal-picker { grid-template-columns: repeat(6, 1fr); }
   .meal-chip { flex-direction: column; gap: 2px; min-height: 56px; font-size: var(--fs-xs); }
-  .bottom-nav { padding-left: max(0px, calc((100vw - 640px) / 2)); padding-right: max(0px, calc((100vw - 640px) / 2)); }
-  .topbar { padding-left: max(16px, calc((100vw - 640px) / 2 + 8px)); padding-right: max(16px, calc((100vw - 640px) / 2 + 8px)); }
+  .bottom-nav { padding-left: max(0px, calc((100vw - 860px) / 2)); padding-right: max(0px, calc((100vw - 860px) / 2)); }
+  .topbar { padding-left: max(16px, calc((100vw - 860px) / 2 + 8px)); padding-right: max(16px, calc((100vw - 860px) / 2 + 8px)); }
   .sheet-backdrop { align-items: center; }
   .sheet { max-width: 480px; border-radius: 22px; border-bottom: 1px solid var(--border); padding-bottom: 20px; }
   .sheet-handle { display: none; }
